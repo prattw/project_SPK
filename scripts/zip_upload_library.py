@@ -151,6 +151,7 @@ def upload_zip(base_url: str, token: str, data: bytes, label: str, group: str = 
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
             )
             if proc.returncode != 0:
                 last_error = RuntimeError(proc.stderr or proc.stdout or "curl failed")
@@ -193,8 +194,12 @@ def api_json(base_url: str, token: str, path: str, method: str = "GET", body: di
 
     problem = "request failed"
     for attempt in range(1, API_MAX_ATTEMPTS + 1):
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        if proc.returncode == 0:
+        # The file list is UTF-8 JSON. Windows otherwise decodes curl's output
+        # as cp1252, and a filename byte such as 0x81 kills the reader thread.
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+        if proc.returncode == 0 and proc.stdout is None:
+            problem = "could not read the server's response"
+        elif proc.returncode == 0:
             payload, _, status = proc.stdout.rpartition("\n__HTTP_STATUS__:")
             code = int(status or 0)
             if code not in TRANSIENT_STATUSES:
@@ -293,6 +298,7 @@ def fetch_incoming_names(base_url: str, token: str) -> set[str]:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     if proc.returncode != 0:
         return set()
