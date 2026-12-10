@@ -58,6 +58,10 @@ INGESTABLE_EXTENSIONS = {
 }
 
 DEFAULT_MAX_ZIP_MB = 60
+# The server rejects an upload over 300 MB. A PDF barely under that can still
+# zip to just over it, so a single file is held back with room to spare.
+SERVER_UPLOAD_LIMIT_MB = 300
+SINGLE_FILE_LIMIT_MB = 250
 UPLOAD_TIMEOUT_SECONDS = 600
 UPLOAD_MAX_RETRIES = 3
 DRY_RUN_LIST_LIMIT = 60
@@ -90,6 +94,18 @@ def discover_files(root: Path, excludes: set[str]) -> list[Path]:
             continue
         files.append(p)
     return files
+
+
+def split_oversized(files: list[Path], limit_bytes: int) -> tuple[list[Path], list[Path]]:
+    """Hold back a file the server would reject before it is zipped."""
+    small: list[Path] = []
+    large: list[Path] = []
+    for path in files:
+        if path.stat().st_size > limit_bytes:
+            large.append(path)
+        else:
+            small.append(path)
+    return small, large
 
 
 def batch_files(files: list[Path], max_bytes: int) -> list[list[Path]]:
@@ -382,6 +398,19 @@ def main() -> int:
         print("No ingestible files found.", file=sys.stderr)
         return 1
 
+    files, too_big = split_oversized(files, SINGLE_FILE_LIMIT_MB * 1024 * 1024)
+    if too_big:
+        print(
+            f"Held back {len(too_big)} file(s) over {SINGLE_FILE_LIMIT_MB} MB. "
+            f"The server rejects a single upload over {SERVER_UPLOAD_LIMIT_MB} MB:"
+        )
+        for path in too_big:
+            size_mb = path.stat().st_size / (1024 * 1024)
+            print(f"  {path.name} ({size_mb:.0f} MB)")
+    if not files:
+        print("Nothing left to upload.")
+        return 0
+
     total_bytes = sum(f.stat().st_size for f in files)
     batches = batch_files(files, args.max_zip_mb * 1024 * 1024)
 
@@ -412,7 +441,14 @@ def main() -> int:
         label = f"batch_{i:03d}.zip"
         print(f"Uploading batch {i}/{len(batches)} ({len(batch)} files) as {label} ...")
         data = build_zip(batch)
-        result = upload_zip(args.url, args.token, data, label, args.group)
+        try:
+            result = upload_zip(args.url, args.token, data, label, args.group)
+        except ApiError as exc:
+            if "413" not in str(exc):
+                raise
+            names = ", ".join(path.name for path in batch)
+            print(f"  skipped, the server rejected this batch as too large: {names}")
+            continue
         print(f"  -> {result.get('message')}")
 
     print("\nAll batches uploaded.")
