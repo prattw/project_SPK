@@ -1,5 +1,12 @@
 # Project SPK — Construction Document RAG
 
+> **Retired.** The app no longer serves its UI or APIs or calls OpenAI or Voyage.
+> `/health` is only a liveness probe and reports `{"status":"retired"}`.
+> Moli Beans is the successor. Historical setup and architecture notes below
+> are kept for reference; the
+> [last active source revision](https://github.com/prattw/project_SPK/tree/ac534ac845535036f22551d8fb8727424fcc78b0)
+> contains the original API handlers and their tests.
+
 Chat-style app for construction teams: upload PDFs, P6 schedules, IFC models, and more — then ask questions or compare documents. Powered by **OpenAI** (GPT + embeddings).
 
 ## Recommended stack (your questions)
