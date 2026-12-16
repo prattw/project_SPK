@@ -621,17 +621,28 @@ function showWaitingFacts() {
   waitingEl = document.createElement("div");
   waitingEl.className = "msg waiting";
   waitingEl.innerHTML = `
-    <p class="waiting-status">Working on your answer&hellip; large files can take 3&ndash;15 minutes.</p>
+    <p class="waiting-status">Working on your answer&hellip; <span class="waiting-elapsed">0s</span></p>
     <p class="waiting-fact"></p>
   `;
   messagesEl.appendChild(waitingEl);
   const factEl = waitingEl.querySelector(".waiting-fact");
+  const elapsedEl = waitingEl.querySelector(".waiting-elapsed");
+  const started = Date.now();
+  let ticks = 0;
   const showFact = () => {
     factEl.textContent = `While you wait — did you know? ${nextWaitingFact()}`;
   };
+  const tick = () => {
+    const seconds = Math.floor((Date.now() - started) / 1000);
+    const label = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    elapsedEl.textContent = label;
+    ticks += 1;
+    if (ticks % 60 === 0) showFact();
+  };
   showFact();
+  tick();
   chatScroll.scrollTop = chatScroll.scrollHeight;
-  waitingTimer = setInterval(showFact, 60000);
+  waitingTimer = setInterval(tick, 1000);
 }
 
 function hideWaitingFacts() {

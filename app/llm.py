@@ -18,6 +18,110 @@ from app.token_usage import record_chat_usage
 # `""` both need to mean something different from "not provided at all."
 _UNSET = object()
 
+# Ollama loads qwen3 with a 4096-token window unless a Modelfile says otherwise.
+_DEFAULT_LOCAL_NUM_CTX = 4096
+# This model's tokenizer measured ~3 characters per token on document prose
+# (the usual 4-per-token estimate overflowed the window).
+_LOCAL_CHARS_PER_TOKEN = 3
+# Room reserved for the system prompt, the citation list, and the question
+# when deciding how much retrieved text to pack. _fit_prompt is the backstop.
+_LOCAL_PROMPT_OVERHEAD_CHARS = 4500
+
+
+def _is_local_endpoint(base_url: str | None) -> bool:
+    """True for Ollama and anything else bound to this machine.
+
+    Cloud OpenAI (blank base URL) and Azure-style hosts are left alone.
+    Port 11434 is Ollama's even when it isn't on localhost (docker).
+    """
+    if not base_url:
+        return False
+    host = base_url.lower()
+    if any(marker in host for marker in ("127.0.0.1", "localhost", "0.0.0.0", "[::1]")):
+        return True
+    return ":11434" in host
+
+
+def _thinking_disabled() -> bool:
+    mode = (settings.local_model_think or "auto").strip().lower()
+    return mode not in {"1", "true", "yes", "on"}
+
+
+def local_context_limits(base_url: str | None) -> tuple[int, int] | None:
+    """(prompt_char_budget, completion_tokens) for a local model, else None.
+
+    The app's default max_completion_tokens (4096) asks a 4096-token local
+    model for an answer as long as its entire window. Any real prompt then
+    overflows, and Ollama keeps roughly half the window — which drops the
+    citation instructions and the retrieved pages, so the model answers the
+    question with nothing to cite. Stay inside the window instead.
+    """
+    if not _is_local_endpoint(base_url):
+        return None
+    num_ctx = settings.openai_num_ctx or _DEFAULT_LOCAL_NUM_CTX
+    completion = max(256, min(settings.openai_max_tokens, max(256, num_ctx // 4)))
+    prompt_tokens = max(256, num_ctx - completion - 128)
+    return prompt_tokens * _LOCAL_CHARS_PER_TOKEN, completion
+
+
+def local_context_char_budget() -> int | None:
+    """How much retrieved document text to pack for the chat model, or None on cloud."""
+    limits = local_context_limits(settings.openai_base_url or None)
+    if limits is None:
+        return None
+    return max(1200, limits[0] - _LOCAL_PROMPT_OVERHEAD_CHARS)
+
+
+def _fit_prompt(messages: list[dict[str, Any]], base_url: str | None) -> list[dict[str, Any]]:
+    """Shrink a local prompt so the question and citation rules survive.
+
+    Retrieved passages are trimmed first (they sit above the Question marker).
+    Anything still over the budget is cut from the middle of the longest
+    message, leaving its head and tail in place.
+    """
+    limits = local_context_limits(base_url)
+    if limits is None:
+        return messages
+    budget = limits[0]
+    fitted = [dict(message) for message in messages]
+
+    def total() -> int:
+        return sum(len(m["content"]) for m in fitted if isinstance(m.get("content"), str))
+
+    if total() <= budget:
+        return fitted
+
+    marker = "\n\n---\n\nQuestion:"
+    for message in fitted:
+        content = message.get("content")
+        if not isinstance(content, str) or marker not in content:
+            continue
+        over = total() - budget
+        if over <= 0:
+            break
+        head, _, tail = content.rpartition(marker)
+        note = "\n\n[… retrieved passages omitted to fit the local model's context window …]"
+        keep = max(0, len(head) - over - len(note))
+        message["content"] = head[:keep].rstrip() + note + marker + tail
+
+    while total() > budget:
+        idx = max(
+            range(len(fitted)),
+            key=lambda i: len(fitted[i]["content"]) if isinstance(fitted[i].get("content"), str) else 0,
+        )
+        content = fitted[idx].get("content")
+        if not isinstance(content, str) or len(content) < 240:
+            break
+        over = total() - budget + 40
+        cut = min(len(content) - 160, over)
+        if cut <= 0:
+            break
+        mid = len(content) // 2
+        half = cut // 2
+        fitted[idx]["content"] = content[: mid - half] + "\n…\n" + content[mid + half :]
+    return fitted
+
+
 COMPLIANCE_FORMAT = """Format this answer like a USACE technical compliance review:
 
 - Organize with clear markdown headings and numbered items (e.g., "COMPLIANT ITEMS:", "NON-COMPLIANT OR MISSING ITEMS:", "Recommended Approach:").
@@ -109,17 +213,14 @@ When comparing documents, call out differences and alignments explicitly.
 If context is insufficient, say what is missing. Be precise and practical.
 {drafting}
 {fmt}"""
+    # Nothing was retrieved. The citation rules in the grounded prompt make a
+    # small local model invent a publication number (and a link) for questions
+    # that have nothing to do with the library. Don't ask for one.
     return f"""You are a construction and federal acquisition assistant for USACE (U.S. Army Corps of Engineers) projects.
-No project documents were retrieved for this question, so answer from your general knowledge of USACE policies,
-publications, and federal acquisition practice.
-
-{_USACE_DOCS}
-
-Be precise and practical. If you are not certain, say so.
-{drafting}
-{fmt}
-
-Since no project documents were retrieved, cite publication numbers from general knowledge instead of page-level citations."""
+No project documents were retrieved for this question. Answer from general knowledge, in plain language.
+Do not cite documents, document numbers, page numbers, or links. Only name a publication when the user actually asked about that publication.
+If you are not certain, say so.
+{drafting}"""
 
 
 def _create_completion(
@@ -148,6 +249,7 @@ def _create_completion(
         raise ValueError("OPENAI_API_KEY is not configured")
 
     resolved_base_url = settings.openai_base_url if base_url is _UNSET else base_url
+    messages = _fit_prompt(messages, resolved_base_url)
     client = OpenAI(api_key=resolved_key, base_url=resolved_base_url or None)
     kwargs: dict = {
         "model": model or settings.openai_model,
@@ -158,7 +260,22 @@ def _create_completion(
     if tools:
         kwargs["tools"] = tools
         kwargs["tool_choice"] = "auto"
-    for _ in range(3):
+    # Local models only. Cloud OpenAI rejects `reasoning_effort` on the
+    # gpt-4o family and ignores Ollama's context options.
+    limits = local_context_limits(resolved_base_url)
+    if limits is not None:
+        kwargs["max_completion_tokens"] = min(kwargs["max_completion_tokens"], limits[1])
+        extra: dict[str, Any] = {}
+        if _thinking_disabled():
+            # qwen3's OpenAI-compatible endpoint honors this and skips the
+            # hidden reasoning pass. `think: false` only works on Ollama's
+            # native API, so it is not sent here.
+            extra["reasoning_effort"] = "none"
+        if settings.openai_num_ctx > 0:
+            extra["options"] = {"num_ctx": settings.openai_num_ctx}
+        if extra:
+            kwargs["extra_body"] = extra
+    for _ in range(5):
         try:
             response = client.chat.completions.create(**kwargs)
             usage = getattr(response, "usage", None)
@@ -176,6 +293,14 @@ def _create_completion(
                 continue
             if param == "temperature" or "'temperature'" in message:
                 kwargs.pop("temperature", None)
+                continue
+            if "reasoning_effort" in message or param == "reasoning_effort":
+                extra_body = dict(kwargs.get("extra_body") or {})
+                extra_body.pop("reasoning_effort", None)
+                if extra_body:
+                    kwargs["extra_body"] = extra_body
+                else:
+                    kwargs.pop("extra_body", None)
                 continue
             raise
     raise RuntimeError("Could not find compatible parameters for the configured model")

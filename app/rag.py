@@ -16,7 +16,7 @@ from app.context_budget import cap_chunk_records, cap_chunks, pack_chunks_for_ll
 from app.doc_metadata import classify_upload_origin, enrich_library_fields
 from app.usace_dates import normalize_doc_number
 from app.embeddings import embed_query, embed_texts
-from app.llm import generate_answer, generate_general_answer
+from app.llm import generate_answer, generate_general_answer, local_context_char_budget
 from app.regulatory_retrieval import expand_publication_refs, library_subqueries, question_needs_library_regulations
 from app.section_search import (
     detect_page_section,
@@ -1087,6 +1087,10 @@ class RAGService:
                 ],
             }
 
+        pack_budget = settings.max_context_chars
+        local_budget = local_context_char_budget()
+        if local_budget is not None:
+            pack_budget = min(pack_budget, local_budget)
         context, selected, pack_warnings = pack_chunks_for_llm(
             candidates,
             focus_sources=focus_sources,
@@ -1096,6 +1100,7 @@ class RAGService:
             max_focus_chunks_per_source=(
                 settings.max_focus_chunks_per_source if focus_sources else settings.max_chunks_per_source
             ),
+            char_budget=pack_budget,
         )
         citations = citations_from_chunks(selected)
         has_user_uploads = any(

@@ -92,9 +92,12 @@ def pack_chunks_for_llm(
     focus_sources: list[str] | None = None,
     min_library_chunks: int = 0,
     max_focus_chunks_per_source: int | None = None,
+    char_budget: int | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[str]]:
     """
-    Select chunks for the LLM prompt without exceeding max_context_chars.
+    Select chunks for the LLM prompt without exceeding max_context_chars
+    (or char_budget, when the caller knows the model can hold less — a local
+    Ollama model with a 4096-token window).
     Spreads selections across sources so multi-document comparison stays fair.
     When session uploads are focused, reserves space for Document Library chunks
     and caps how many chunks each uploaded file may consume.
@@ -103,7 +106,7 @@ def pack_chunks_for_llm(
     if not chunks:
         return "", [], warnings
 
-    budget = settings.max_context_chars
+    budget = settings.max_context_chars if char_budget is None else char_budget
     per_source_cap = settings.max_chunks_per_source
     focus_cap = max_focus_chunks_per_source or per_source_cap
     focus_set = set(focus_sources or [])
@@ -134,13 +137,21 @@ def pack_chunks_for_llm(
             preselected.append(chunk)
             lib_added += 1
 
-    selected: list[dict[str, Any]] = list(preselected)
+    selected: list[dict[str, Any]] = []
     used_chars = 0
     per_source: dict[str, int] = {}
 
     for chunk in preselected:
         block = format_chunk_for_prompt(chunk)
-        used_chars += len(block) + (10 if used_chars else 0)
+        separator = 10 if selected else 0
+        need = len(block) + separator
+        # Stop once the window is full. Adding every reserved chunk anyway
+        # overflows a local model's context, and the server then discards the
+        # citation instructions along with the extra passages.
+        if selected and used_chars + need > budget:
+            break
+        selected.append(chunk)
+        used_chars += need
         source = str(chunk.get("source", "unknown"))
         per_source[source] = per_source.get(source, 0) + 1
 

@@ -13,6 +13,18 @@ class Settings(BaseSettings):
     openai_base_url: str = ""
     openai_model: str = "gpt-4o-mini"
     openai_max_tokens: int = 4096
+    # Local Ollama only (see app/llm.py). Ollama's default context window is
+    # 4096 tokens. 0 means "assume that default" — set OPENAI_NUM_CTX only if
+    # this machine's model was actually loaded with a larger window, so the
+    # prompt budget and the server agree. Sending a larger window than the
+    # GPU can hold just pushes the model off the GPU.
+    openai_num_ctx: int = 0
+    # auto: on a local Ollama server, turn off hidden "thinking" (qwen3 will
+    # otherwise spend minutes writing reasoning the user never sees, and can
+    # use up the whole answer budget before producing any text). "on" leaves
+    # thinking enabled. "off" is the same as auto for local servers; cloud
+    # OpenAI never receives this switch.
+    local_model_think: str = "auto"
     # Model used for vision calls (image description, scanned-PDF OCR). Empty
     # = reuse OPENAI_MODEL. gpt-4o-mini (the default OPENAI_MODEL) supports
     # vision, so production needs no override. Local/Ollama setups often pick

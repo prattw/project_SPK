@@ -152,6 +152,15 @@ source .venv/bin/activate
 # open http://127.0.0.1:8000
 ```
 
+## Why a short question used to take minutes
+
+Two things in the local model, not in the Python around it:
+
+- **qwen3 "thinks" before it answers.** With thinking left on, a question like "why is the sky blue" spends several minutes on hidden reasoning and the screen just says "Working on your answer." Ordinary chat now sends `reasoning_effort=none` to a local Ollama server, so that pass is skipped. Set `LOCAL_MODEL_THINK=on` in `.env` if you want the reasoning back. Cloud OpenAI is unchanged.
+- **The prompt was bigger than the model's window.** Ollama loads qwen3 with a 4096-token context. Asking for a 4096-token answer on top of a long retrieved-document prompt made Ollama keep about half the window and drop the rest — including the instructions that say how to cite a publication. The app now keeps the question and the citation rules, and only sends as much retrieved text as the window can hold. The chat screen also shows a running timer (`12s`, `1m 05s`) while an answer is in progress.
+
+A question that isn't about the library (the sky, for example) still won't cite a USACE publication: the model is told to ignore retrieved pages that aren't relevant rather than attach an unrelated document. Ask about a regulation, a spec, or an uploaded file and the citations come from those pages.
+
 ## Swapping the model
 
 The model is intentionally not hardcoded anywhere in the app — `app/llm.py`
