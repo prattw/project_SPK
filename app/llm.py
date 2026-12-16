@@ -11,6 +11,117 @@ from openai import BadRequestError, OpenAI
 from app.config import settings
 from app.token_usage import record_chat_usage
 
+# Sentinel distinguishing "no api_key/base_url override given" (use the
+# OPENAI_API_KEY/OPENAI_BASE_URL settings) from "explicitly overridden to a
+# blank string" (e.g. force the real api.openai.com default rather than
+# inheriting a local OPENAI_BASE_URL) — `None` can't do this since `None` and
+# `""` both need to mean something different from "not provided at all."
+_UNSET = object()
+
+# Ollama loads qwen3 with a 4096-token window unless a Modelfile says otherwise.
+_DEFAULT_LOCAL_NUM_CTX = 4096
+# This model's tokenizer measured ~3 characters per token on document prose
+# (the usual 4-per-token estimate overflowed the window).
+_LOCAL_CHARS_PER_TOKEN = 3
+# Room reserved for the system prompt, the citation list, and the question
+# when deciding how much retrieved text to pack. _fit_prompt is the backstop.
+_LOCAL_PROMPT_OVERHEAD_CHARS = 4500
+
+
+def _is_local_endpoint(base_url: str | None) -> bool:
+    """True for Ollama and anything else bound to this machine.
+
+    Cloud OpenAI (blank base URL) and Azure-style hosts are left alone.
+    Port 11434 is Ollama's even when it isn't on localhost (docker).
+    """
+    if not base_url:
+        return False
+    host = base_url.lower()
+    if any(marker in host for marker in ("127.0.0.1", "localhost", "0.0.0.0", "[::1]")):
+        return True
+    return ":11434" in host
+
+
+def _thinking_disabled() -> bool:
+    mode = (settings.local_model_think or "auto").strip().lower()
+    return mode not in {"1", "true", "yes", "on"}
+
+
+def local_context_limits(base_url: str | None) -> tuple[int, int] | None:
+    """(prompt_char_budget, completion_tokens) for a local model, else None.
+
+    The app's default max_completion_tokens (4096) asks a 4096-token local
+    model for an answer as long as its entire window. Any real prompt then
+    overflows, and Ollama keeps roughly half the window — which drops the
+    citation instructions and the retrieved pages, so the model answers the
+    question with nothing to cite. Stay inside the window instead.
+    """
+    if not _is_local_endpoint(base_url):
+        return None
+    num_ctx = settings.openai_num_ctx or _DEFAULT_LOCAL_NUM_CTX
+    completion = max(256, min(settings.openai_max_tokens, max(256, num_ctx // 4)))
+    prompt_tokens = max(256, num_ctx - completion - 128)
+    return prompt_tokens * _LOCAL_CHARS_PER_TOKEN, completion
+
+
+def local_context_char_budget() -> int | None:
+    """How much retrieved document text to pack for the chat model, or None on cloud."""
+    limits = local_context_limits(settings.openai_base_url or None)
+    if limits is None:
+        return None
+    return max(1200, limits[0] - _LOCAL_PROMPT_OVERHEAD_CHARS)
+
+
+def _fit_prompt(messages: list[dict[str, Any]], base_url: str | None) -> list[dict[str, Any]]:
+    """Shrink a local prompt so the question and citation rules survive.
+
+    Retrieved passages are trimmed first (they sit above the Question marker).
+    Anything still over the budget is cut from the middle of the longest
+    message, leaving its head and tail in place.
+    """
+    limits = local_context_limits(base_url)
+    if limits is None:
+        return messages
+    budget = limits[0]
+    fitted = [dict(message) for message in messages]
+
+    def total() -> int:
+        return sum(len(m["content"]) for m in fitted if isinstance(m.get("content"), str))
+
+    if total() <= budget:
+        return fitted
+
+    marker = "\n\n---\n\nQuestion:"
+    for message in fitted:
+        content = message.get("content")
+        if not isinstance(content, str) or marker not in content:
+            continue
+        over = total() - budget
+        if over <= 0:
+            break
+        head, _, tail = content.rpartition(marker)
+        note = "\n\n[… retrieved passages omitted to fit the local model's context window …]"
+        keep = max(0, len(head) - over - len(note))
+        message["content"] = head[:keep].rstrip() + note + marker + tail
+
+    while total() > budget:
+        idx = max(
+            range(len(fitted)),
+            key=lambda i: len(fitted[i]["content"]) if isinstance(fitted[i].get("content"), str) else 0,
+        )
+        content = fitted[idx].get("content")
+        if not isinstance(content, str) or len(content) < 240:
+            break
+        over = total() - budget + 40
+        cut = min(len(content) - 160, over)
+        if cut <= 0:
+            break
+        mid = len(content) // 2
+        half = cut // 2
+        fitted[idx]["content"] = content[: mid - half] + "\n…\n" + content[mid + half :]
+    return fitted
+
+
 COMPLIANCE_FORMAT = """Format this answer like a USACE technical compliance review:
 
 - Organize with clear markdown headings and numbered items (e.g., "COMPLIANT ITEMS:", "NON-COMPLIANT OR MISSING ITEMS:", "Recommended Approach:").
@@ -102,17 +213,14 @@ When comparing documents, call out differences and alignments explicitly.
 If context is insufficient, say what is missing. Be precise and practical.
 {drafting}
 {fmt}"""
+    # Nothing was retrieved. The citation rules in the grounded prompt make a
+    # small local model invent a publication number (and a link) for questions
+    # that have nothing to do with the library. Don't ask for one.
     return f"""You are a construction and federal acquisition assistant for USACE (U.S. Army Corps of Engineers) projects.
-No project documents were retrieved for this question, so answer from your general knowledge of USACE policies,
-publications, and federal acquisition practice.
-
-{_USACE_DOCS}
-
-Be precise and practical. If you are not certain, say so.
-{drafting}
-{fmt}
-
-Since no project documents were retrieved, cite publication numbers from general knowledge instead of page-level citations."""
+No project documents were retrieved for this question. Answer from general knowledge, in plain language.
+Do not cite documents, document numbers, page numbers, or links. Only name a publication when the user actually asked about that publication.
+If you are not certain, say so.
+{drafting}"""
 
 
 def _create_completion(
@@ -120,19 +228,31 @@ def _create_completion(
     *,
     temperature: float,
     tools: list[dict[str, Any]] | None = None,
+    model: str | None = None,
+    api_key: str | None = _UNSET,
+    base_url: str | None = _UNSET,
 ):
     """Shared low-level chat-completion call with cross-model parameter fallback.
 
     Newer OpenAI models (gpt-5 family, o-series) require max_completion_tokens
     and reject custom temperature; older ones (gpt-4o family) accept max_tokens.
+    `model`/`api_key`/`base_url` override the OPENAI_MODEL/OPENAI_API_KEY/
+    OPENAI_BASE_URL settings for this call only (used for vision calls, which
+    may need a different model and even a different account/endpoint than
+    everyday chat — see OPENAI_VISION_MODEL / OPENAI_VISION_API_KEY). Pass an
+    explicit "" for base_url to force the real OpenAI default rather than
+    inheriting OPENAI_BASE_URL — omitting the argument entirely inherits it.
     Returns the raw SDK message object (content and, if requested, tool_calls).
     """
-    if not settings.openai_api_key:
+    resolved_key = settings.openai_api_key if api_key is _UNSET else api_key
+    if not resolved_key:
         raise ValueError("OPENAI_API_KEY is not configured")
 
-    client = OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url or None)
+    resolved_base_url = settings.openai_base_url if base_url is _UNSET else base_url
+    messages = _fit_prompt(messages, resolved_base_url)
+    client = OpenAI(api_key=resolved_key, base_url=resolved_base_url or None)
     kwargs: dict = {
-        "model": settings.openai_model,
+        "model": model or settings.openai_model,
         "messages": messages,
         "max_completion_tokens": settings.openai_max_tokens,
         "temperature": temperature,
@@ -140,7 +260,22 @@ def _create_completion(
     if tools:
         kwargs["tools"] = tools
         kwargs["tool_choice"] = "auto"
-    for _ in range(3):
+    # Local models only. Cloud OpenAI rejects `reasoning_effort` on the
+    # gpt-4o family and ignores Ollama's context options.
+    limits = local_context_limits(resolved_base_url)
+    if limits is not None:
+        kwargs["max_completion_tokens"] = min(kwargs["max_completion_tokens"], limits[1])
+        extra: dict[str, Any] = {}
+        if _thinking_disabled():
+            # qwen3's OpenAI-compatible endpoint honors this and skips the
+            # hidden reasoning pass. `think: false` only works on Ollama's
+            # native API, so it is not sent here.
+            extra["reasoning_effort"] = "none"
+        if settings.openai_num_ctx > 0:
+            extra["options"] = {"num_ctx": settings.openai_num_ctx}
+        if extra:
+            kwargs["extra_body"] = extra
+    for _ in range(5):
         try:
             response = client.chat.completions.create(**kwargs)
             usage = getattr(response, "usage", None)
@@ -159,13 +294,30 @@ def _create_completion(
             if param == "temperature" or "'temperature'" in message:
                 kwargs.pop("temperature", None)
                 continue
+            if "reasoning_effort" in message or param == "reasoning_effort":
+                extra_body = dict(kwargs.get("extra_body") or {})
+                extra_body.pop("reasoning_effort", None)
+                if extra_body:
+                    kwargs["extra_body"] = extra_body
+                else:
+                    kwargs.pop("extra_body", None)
+                continue
             raise
     raise RuntimeError("Could not find compatible parameters for the configured model")
 
 
-def _chat(messages: list[dict[str, str]], *, temperature: float = 0.35) -> str:
+def _chat(
+    messages: list[dict[str, str]],
+    *,
+    temperature: float = 0.35,
+    model: str | None = None,
+    api_key: str | None = _UNSET,
+    base_url: str | None = _UNSET,
+) -> str:
     """Call the chat API and return the assistant's text content."""
-    message = _create_completion(messages, temperature=temperature)
+    message = _create_completion(
+        messages, temperature=temperature, model=model, api_key=api_key, base_url=base_url
+    )
     return (message.content or "").strip()
 
 
@@ -219,11 +371,28 @@ IMAGE_MIME_BY_EXT = {
 def _vision_call(data: bytes, mime: str, prompt: str) -> str:
     """Send image bytes + a prompt to the configured vision model.
 
+    Uses OPENAI_VISION_MODEL if set, otherwise OPENAI_MODEL — see the
+    OPENAI_VISION_MODEL comment in config.py for why these can need to differ
+    (a non-vision local/Ollama chat model silently returns no transcription
+    for an image instead of erroring).
+
+    Also supports routing vision calls to an entirely different
+    account/endpoint via OPENAI_VISION_API_KEY (+ optional
+    OPENAI_VISION_BASE_URL) — e.g. everyday chat against a local Ollama
+    model, but vision/OCR against real OpenAI for speed. When
+    OPENAI_VISION_API_KEY is set, OPENAI_VISION_BASE_URL defaults to blank
+    (real api.openai.com), not whatever OPENAI_BASE_URL points at, since the
+    two are typically intentionally different endpoints.
+
     Returns the model text, or "" if not possible (no key, empty data, or
     model/network error). Callers decide on a fallback.
     """
-    if not settings.openai_api_key or not data:
+    vision_key = settings.openai_vision_api_key or settings.openai_api_key
+    if not vision_key or not data:
         return ""
+    vision_base_url = (
+        settings.openai_vision_base_url if settings.openai_vision_api_key else settings.openai_base_url
+    )
     b64 = base64.b64encode(data).decode("ascii")
     messages = [
         {
@@ -235,7 +404,12 @@ def _vision_call(data: bytes, mime: str, prompt: str) -> str:
         }
     ]
     try:
-        return _chat(messages)
+        return _chat(
+            messages,
+            model=settings.openai_vision_model or None,
+            api_key=vision_key,
+            base_url=vision_base_url,
+        )
     except Exception:
         return ""
 

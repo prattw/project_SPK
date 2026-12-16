@@ -572,6 +572,11 @@ body {
   animation: waiting-pulse 2s ease-in-out infinite;
 }
 
+.msg.waiting .waiting-elapsed {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
 .msg.waiting .waiting-fact {
   margin-top: 0.4rem;
   font-style: italic;
