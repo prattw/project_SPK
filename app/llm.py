@@ -1,14 +1,8 @@
 from __future__ import annotations
 
-import base64
 import mimetypes
 import re
 from pathlib import Path
-
-from openai import BadRequestError, OpenAI
-
-from app.config import settings
-from app.token_usage import record_chat_usage
 
 COMPLIANCE_FORMAT = """Format this answer like a USACE technical compliance review:
 
@@ -115,42 +109,7 @@ Since no project documents were retrieved, cite publication numbers from general
 
 
 def _chat(messages: list[dict[str, str]], *, temperature: float = 0.35) -> str:
-    """Call the chat API, handling parameter differences between model generations.
-
-    Newer OpenAI models (gpt-5 family, o-series) require max_completion_tokens
-    and reject custom temperature; older ones (gpt-4o family) accept max_tokens.
-    """
-    if not settings.openai_api_key:
-        raise ValueError("OPENAI_API_KEY is not configured")
-
-    client = OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url or None)
-    kwargs: dict = {
-        "model": settings.openai_model,
-        "messages": messages,
-        "max_completion_tokens": settings.openai_max_tokens,
-        "temperature": temperature,
-    }
-    for _ in range(3):
-        try:
-            response = client.chat.completions.create(**kwargs)
-            usage = getattr(response, "usage", None)
-            if usage:
-                record_chat_usage(
-                    prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
-                    completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
-                )
-            return (response.choices[0].message.content or "").strip()
-        except BadRequestError as exc:
-            param = getattr(exc, "param", None) or ""
-            message = str(exc)
-            if "max_completion_tokens" in message and "max_completion_tokens" in kwargs:
-                kwargs["max_tokens"] = kwargs.pop("max_completion_tokens")
-                continue
-            if param == "temperature" or "'temperature'" in message:
-                kwargs.pop("temperature", None)
-                continue
-            raise
-    raise RuntimeError("Could not find compatible parameters for the configured model")
+    raise RuntimeError("OpenAI chat is disabled: Project SPK has been retired.")
 
 
 IMAGE_ANALYSIS_PROMPT = """You are analyzing an image uploaded to a USACE construction-document assistant so it can be searched and reviewed later.
@@ -184,27 +143,8 @@ IMAGE_MIME_BY_EXT = {
 
 
 def _vision_call(data: bytes, mime: str, prompt: str) -> str:
-    """Send image bytes + a prompt to the configured vision model.
-
-    Returns the model text, or "" if not possible (no key, empty data, or
-    model/network error). Callers decide on a fallback.
-    """
-    if not settings.openai_api_key or not data:
-        return ""
-    b64 = base64.b64encode(data).decode("ascii")
-    messages = [
-        {
-            "role": "user",
-            "content": [
-                {"type": "text", "text": prompt},
-                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-            ],
-        }
-    ]
-    try:
-        return _chat(messages)
-    except Exception:
-        return ""
+    """Return no OCR text; the retired app no longer sends images to OpenAI."""
+    return ""
 
 
 def describe_image(path: str | Path) -> str:

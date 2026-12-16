@@ -10,6 +10,14 @@ admin API surface. Embeddings are stubbed, so no OpenAI key is required.
 
 from __future__ import annotations
 
+import unittest
+
+# These tests drive the live library API. Run them on the last active revision,
+# linked in README.md; the retirement entry point intentionally has no such API.
+if __name__ == "__main__":
+    raise SystemExit("Project SPK is retired. Run this script on the last active revision.")
+raise unittest.SkipTest("The Project SPK library API is retired.")
+
 import json
 import os
 import shutil

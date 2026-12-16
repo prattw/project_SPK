@@ -1,5 +1,9 @@
 # Deploy Project SPK (Railway)
 
+> Historical reference only. Project SPK is retired; do not use this guide to
+> start or reconnect its Railway service. Keep existing volumes intact for the
+> Moli Beans migration.
+
 ## Prerequisites
 
 - [Railway](https://railway.app) account

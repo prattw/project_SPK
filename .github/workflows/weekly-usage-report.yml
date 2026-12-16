@@ -12,16 +12,13 @@
 
 name: Weekly usage report
 
+# Project SPK is retired. Keep this workflow for access to past runs.
 on:
-  schedule:
-    # Friday 5:00 PM PDT = Saturday 00:00 UTC
-    - cron: "0 0 * * 6"
-    # Friday 5:00 PM PST = Saturday 01:00 UTC
-    - cron: "5 1 * * 6"
   workflow_dispatch:
 
 jobs:
   report:
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
