@@ -18,8 +18,10 @@
   (via APP_DISPLAY_NAME/APP_ICON_PATH in .env). Production on Railway is
   untouched and keeps the Project SPK name.
 
-  Run this ONCE. Re-running it is safe (it just overwrites the copied
-  files and recreates the shortcuts).
+  Run this ONCE, and run it again after updating the app. The shortcut
+  launches the copy under %LOCALAPPDATA%\MoliBeans, so a git pull alone
+  does not change what the desktop icon runs. Re-running is safe: it
+  overwrites the copied files and recreates the shortcuts.
 
 .NOTES
   Run from PowerShell, not by double-clicking (Windows opens .ps1 files in
@@ -64,8 +66,10 @@ Write-Host "Created Start Menu shortcut: $StartMenuShortcut"
 Write-Host ""
 Write-Host "== Done =="
 Write-Host "Double-click 'Moli Beans' on your Desktop (or search for it in the"
-Write-Host "Start Menu) to launch the app. First launch may take a few seconds"
-Write-Host "while the backend starts inside WSL2."
+Write-Host "Start Menu) to launch the app. A small white window with a candy-cane"
+Write-Host "bar shows progress, and the app should open within one minute."
+Write-Host "If you updated the app, run this installer again so the shortcut uses"
+Write-Host "the new launcher."
 Write-Host ""
 Write-Host "To pin it to the taskbar: right-click the new Desktop shortcut and"
 Write-Host "choose 'Pin to taskbar' (or pin it from the Start Menu entry after"

@@ -256,6 +256,13 @@ desktop shortcut and browser tab only. It's set via `APP_DISPLAY_NAME` and
 `APP_ICON_PATH` in `.env` (see `.env.local.example`); production on Railway
 doesn't set either, so it keeps showing "Project SPK" as before.
 
+Clicking the shortcut shows a small white window with a candy-cane status
+bar, and the app is meant to be open within one minute. The shortcut runs a
+copy of the launcher under `%LOCALAPPDATA%\MoliBeans`, so after a `git pull`
+that changes `Start-MoliBeans.ps1`, run `Install-MoliBeansShortcut.ps1`
+again or the icon keeps using the old copy. A second click while it is
+still opening waits for the same launch instead of starting a second server.
+
 Files live in `scripts/windows/` in this repo:
 
 | File | Purpose |
