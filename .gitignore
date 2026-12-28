@@ -26,3 +26,6 @@ catalog/
 
 # Logs
 *.log
+
+# Thumb-drive build output
+dist/
