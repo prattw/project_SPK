@@ -183,6 +183,8 @@ try {
         }
 
         Set-LaunchStatus "Starting Moli Beans..."
+        $env:ANONYMIZED_TELEMETRY = "FALSE"
+        $env:HF_HUB_OFFLINE = "1"
         $uvicorn = Join-Path $AppDir ".venv\Scripts\uvicorn.exe"
         $serverLog = Join-Path $InstallRoot "server.log"
         # cmd redirection keeps the server hidden and still leaves a log.

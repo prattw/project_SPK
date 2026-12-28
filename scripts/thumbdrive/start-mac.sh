@@ -21,9 +21,13 @@ if ! healthy; then
       nohup ollama serve >>"$LOG" 2>&1 &
     elif [[ -x /Applications/Ollama.app/Contents/Resources/ollama ]]; then
       nohup /Applications/Ollama.app/Contents/Resources/ollama serve >>"$LOG" 2>&1 &
+    elif [[ -x "$HOME/Applications/Ollama.app/Contents/Resources/ollama" ]]; then
+      nohup "$HOME/Applications/Ollama.app/Contents/Resources/ollama" serve >>"$LOG" 2>&1 &
     fi
   fi
   cd "$APP_DIR"
+  export ANONYMIZED_TELEMETRY=FALSE
+  export HF_HUB_OFFLINE=1
   nohup .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 >>"$LOG" 2>&1 &
   for _ in $(seq 1 60); do
     healthy && break

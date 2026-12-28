@@ -1,16 +1,21 @@
 # Put Moli Beans on a thumb drive
 
-This builds a folder you can copy onto a thumb drive. Someone in the office
-plugs the drive into their own Windows or Mac laptop, runs one installer,
-and gets a Desktop icon. The app, the model, and anything they upload stay
-on that laptop.
+This builds a folder you can copy onto a thumb drive. A field laptop can
+install it with no internet and no API key. The folder includes:
 
-It does **not** copy your documents or your search index. Each laptop starts
-empty. It also does not copy your `.env` or any API key.
+- the app
+- the document library and its search index
+- Python, Ollama, the local models, and the Python packages
+
+The laptop that builds the folder needs internet once, so it can download
+those install files. The laptops that receive the drive do not.
+
+The folder does not include your `.env` or any cloud API key. Chat, search,
+and scanned-page reading all use the models copied onto the laptop.
 
 ## Build the folder
 
-On your laptop, inside Ubuntu:
+Stop Moli Beans first. Then, inside Ubuntu:
 
 ```bash
 cd ~/Deployment-Laptop
@@ -20,12 +25,26 @@ git pull
 ./scripts/thumbdrive/package.sh
 ```
 
-That creates `dist/MoliBeans`.
+The script looks for the search index in `chroma_db_local` and for the
+documents in these folders:
+
+- `data_local`
+- `/mnt/c/Users/<you>/Documents/Master Library`
+- `/mnt/c/Users/<you>/Documents/Textbooks`
+
+If the Master Library is somewhere else:
+
+```bash
+MOLI_LIBRARY="/mnt/c/Users/CYRUS/Documents/Master Library" ./scripts/thumbdrive/package.sh
+```
+
+That creates `dist/MoliBeans` and prints its size.
 
 ## Copy it to the drive
 
-Format the thumb drive as **exFAT**. FAT32 cannot hold some of the files,
-and a Mac cannot write a Windows NTFS drive without extra software.
+Format the thumb drive as **exFAT**. The drive must be larger than the
+folder the script printed. A library plus the local models is usually tens
+of gigabytes, so use a 64 GB drive or larger.
 
 Copy the whole `MoliBeans` folder onto the drive. From Windows File
 Explorer, the folder is at:
@@ -41,16 +60,15 @@ The drive's `README.txt` is the instruction sheet. In short:
 - Windows: double-click `Install on Windows.bat`
 - Mac: double-click `Install on Mac.command`
 
-The first install needs internet, because it downloads the local models
-(several gigabytes). After that, the Desktop icon opens the app.
+The install copies the library onto that laptop. After that, the Desktop
+icon opens the app with no internet connection.
 
-Windows installs do **not** use WSL. That is intentional: office laptops
-should not need a Linux setup. Your own laptop can keep using the WSL
+Windows installs do not use WSL. Your own laptop can keep using the WSL
 shortcut you already have.
 
 ## What the laptop needs
 
-- Windows 10/11 or a reasonably current Mac
-- 16 GB of memory is the comfortable size; 8 GB installs a smaller chat model
-- About 15 GB of free disk
-- Internet once, for Python packages, Ollama, and the models
+- Windows 10/11 or an Apple Silicon Mac (M1 or newer) running macOS 13 or newer
+- Intel Macs are not included. Current builds of a required Python package no longer ship Intel Mac versions.
+- 16 GB of memory is the comfortable size; 8 GB uses the smaller chat model
+- Free disk space for the library, about 15 GB of models, and the app
