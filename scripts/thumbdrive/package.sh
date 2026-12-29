@@ -251,9 +251,10 @@ cp "$ROOT/scripts/thumbdrive/Stop-Windows.ps1" "$OUT/windows/Stop-Windows.ps1"
 cp "$ROOT/scripts/windows/app-icon.ico" "$OUT/windows/app-icon.ico"
 cp "$ROOT/scripts/thumbdrive/Install-Mac.command" "$OUT/Install on Mac.command"
 cp "$ROOT/scripts/thumbdrive/install-mac.sh" "$OUT/mac/install-mac.sh"
+cp "$ROOT/scripts/thumbdrive/install_gui.py" "$OUT/mac/install_gui.py"
 cp "$ROOT/scripts/thumbdrive/start-mac.sh" "$OUT/mac/start-mac.sh"
 cp "$ROOT/scripts/thumbdrive/stop-mac.sh" "$OUT/mac/stop-mac.sh"
-chmod +x "$OUT/Install on Mac.command" "$OUT/mac/"*.sh
+chmod +x "$OUT/Install on Mac.command" "$OUT/mac/"*.sh "$OUT/mac/install_gui.py"
 
 echo
 echo "Thumb-drive folder ready:"

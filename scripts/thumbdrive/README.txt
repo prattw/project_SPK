@@ -12,27 +12,16 @@ You need:
     The person who built the drive can tell you the folder size.
   - No internet connection
 
-Windows
+Install
 -------
-1. Plug in the thumb drive.
-2. Open the MoliBeans folder.
-3. Double-click "Install on Windows.bat".
-4. If Windows asks whether to allow the app to make changes, choose Yes.
-5. Leave the window open until it says the install is finished.
-   Copying the library and the models can take a while.
-6. When it finishes, a Moli Beans icon is on the Desktop. Double-click it.
-   A small white window with a candy-cane bar shows progress, and the app
-   should open within a minute.
-
-Mac
----
-1. Plug in the thumb drive.
-2. Open the MoliBeans folder.
-3. Double-click "Install on Mac.command".
-4. If the Mac says it cannot be opened, right-click the file, choose Open,
+1. Plug in the thumb drive and open the MoliBeans folder.
+2. Windows: double-click "Install on Windows.bat".
+   Mac: double-click "Install on Mac.command".
+   If the Mac says it cannot be opened, right-click the file, choose Open,
    then Open again.
-5. Leave the Terminal window open until it says the install is finished.
-6. A "Moli Beans" icon is on the Desktop. Double-click it to open the app.
+3. A grey window shows four steps and a status bar. Leave it open until it
+   says the install is finished. If something fails, a message says why.
+4. Double-click Moli Beans on the Desktop.
 
 Using it
 --------

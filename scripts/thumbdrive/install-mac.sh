@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install Moli Beans from the thumb drive onto this Mac.
-# Offline install: Python, Ollama, models, packages, and the library are on the drive.
+# Prints PROGRESS lines for the grey installer window.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,24 +9,28 @@ OFFLINE="$HERE/offline"
 INSTALL_ROOT="${HOME}/Library/MoliBeans"
 APP_DIR="$INSTALL_ROOT/app"
 
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "This installer is for a Mac." >&2
+progress() {
+  echo "PROGRESS $1 $2 $3"
+}
+
+fail() {
+  echo "ERROR $1"
   exit 1
+}
+
+trap 'fail "The install stopped before it finished."' ERR
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  fail "This installer is for a Mac."
 fi
 if [[ ! -f "$SOURCE_APP/requirements.txt" ]]; then
-  echo "Keep this installer next to the app folder on the thumb drive." >&2
-  exit 1
+  fail "Keep this installer next to the app folder on the thumb drive."
 fi
 if [[ ! -f "$SOURCE_APP/chroma_db_local/chroma.sqlite3" ]]; then
-  echo "This thumb drive is missing the document search index. Rebuild the folder on the laptop that has the library." >&2
-  exit 1
+  fail "This thumb drive is missing the document search index. Rebuild the folder on the laptop that has the library."
 fi
 
-echo "Installing Moli Beans on this Mac."
-echo "This install does not use the internet and does not use an API key."
-
-echo
-echo "== Copying the app and the document library"
+progress 0 8 "Copying the app and the document library..."
 mkdir -p "$INSTALL_ROOT"
 if [[ -d "$APP_DIR" ]]; then
   rsync -a --exclude '.env' --exclude '.venv' --exclude 'chroma_db_local' --exclude 'data_local' \
@@ -42,19 +46,17 @@ cp "$HERE/mac/start-mac.sh" "$INSTALL_ROOT/start-mac.sh"
 cp "$HERE/mac/stop-mac.sh" "$INSTALL_ROOT/stop-mac.sh"
 chmod +x "$INSTALL_ROOT/start-mac.sh" "$INSTALL_ROOT/stop-mac.sh"
 
-echo
-echo "== Installing the bundled Python"
+progress 1 30 "Setting up Python and Ollama..."
 ARCH="$(uname -m)"
 if [[ "$ARCH" != "arm64" ]]; then
-  echo "This thumb drive supports Apple Silicon Macs (M1 or newer)." >&2
-  echo "This Mac reports processor $ARCH." >&2
-  exit 1
+  fail "This thumb drive supports Apple Silicon Macs (M1 or newer). This Mac reports processor $ARCH."
 fi
 PY_ARCHIVE="$OFFLINE/python/mac-arm64.tar.gz"
 WHEEL_DIR="$OFFLINE/wheels/mac-arm64"
 LOCK="$OFFLINE/wheels/mac-arm64.lock"
 PYTHON="$INSTALL_ROOT/python/bin/python3"
 if [[ ! -x "$PYTHON" ]]; then
+  [[ -f "$PY_ARCHIVE" ]] || fail "The bundled Python is missing from the thumb drive."
   rm -rf "$INSTALL_ROOT/python-unpack"
   mkdir -p "$INSTALL_ROOT/python-unpack"
   tar -xzf "$PY_ARCHIVE" -C "$INSTALL_ROOT/python-unpack"
@@ -62,9 +64,8 @@ if [[ ! -x "$PYTHON" ]]; then
   mv "$INSTALL_ROOT/python-unpack/python" "$INSTALL_ROOT/python"
   rm -rf "$INSTALL_ROOT/python-unpack"
 fi
+[[ -x "$PYTHON" ]] || fail "The bundled Python did not unpack."
 
-echo
-echo "== Installing the bundled Ollama"
 OLLAMA=""
 if command -v ollama >/dev/null 2>&1; then
   OLLAMA="$(command -v ollama)"
@@ -74,16 +75,12 @@ elif [[ -x "$HOME/Applications/Ollama.app/Contents/Resources/ollama" ]]; then
   OLLAMA="$HOME/Applications/Ollama.app/Contents/Resources/ollama"
 else
   mkdir -p "$HOME/Applications"
-  ditto -x -k "$OFFLINE/ollama/Ollama-darwin.zip" "$HOME/Applications"
+  ditto -x -k "$OFFLINE/ollama/Ollama-darwin.zip" "$HOME/Applications" || fail "The bundled Ollama app did not unpack."
   OLLAMA="$HOME/Applications/Ollama.app/Contents/Resources/ollama"
-  if [[ ! -x "$OLLAMA" ]]; then
-    echo "The bundled Ollama app did not unpack." >&2
-    exit 1
-  fi
+  [[ -x "$OLLAMA" ]] || fail "The bundled Ollama app did not unpack."
 fi
 
-echo
-echo "== Copying the local models"
+progress 2 55 "Copying the models. This can take a while..."
 mkdir -p "$HOME/.ollama/models"
 rsync -a "$OFFLINE/models/" "$HOME/.ollama/models/"
 for model in qwen3:8b llama3.2:3b llava:7b nomic-embed-text; do
@@ -91,23 +88,20 @@ for model in qwen3:8b llama3.2:3b llava:7b nomic-embed-text; do
   tag="${model##*:}"
   if [[ "$name" == "$tag" ]]; then tag="latest"; fi
   if [[ ! -f "$HOME/.ollama/models/manifests/registry.ollama.ai/library/$name/$tag" ]]; then
-    echo "The model $model was not copied. Rebuild the thumb drive." >&2
-    exit 1
+    fail "The model $model was not copied. Rebuild the thumb drive."
   fi
 done
 
-echo
-echo "== Installing Python packages from the thumb drive"
+progress 2 75 "Installing the Python packages from the thumb drive..."
 if [[ ! -x "$APP_DIR/.venv/bin/python" ]]; then
-  "$PYTHON" -m venv "$APP_DIR/.venv"
+  "$PYTHON" -m venv "$APP_DIR/.venv" || fail "Could not create the Python environment."
 fi
-"$APP_DIR/.venv/bin/python" -m pip install --no-index --find-links "$WHEEL_DIR" -r "$LOCK"
+"$APP_DIR/.venv/bin/python" -m pip install --no-index --find-links "$WHEEL_DIR" -r "$LOCK" \
+  || fail "Could not install the Python packages from the thumb drive."
 
-echo
-echo "== Writing the offline settings"
+progress 3 90 "Creating the Desktop icon..."
 MEM_GB="$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))"
 if (( MEM_GB >= 16 )); then CHAT="qwen3:8b"; else CHAT="llama3.2:3b"; fi
-echo "Memory: about ${MEM_GB} GB. Chat model: ${CHAT}"
 if [[ ! -f "$APP_DIR/.env" ]]; then
   SECRET="$("$PYTHON" -c 'import secrets; print(secrets.token_hex(24))')"
   cat > "$APP_DIR/.env" <<EOF
@@ -134,8 +128,6 @@ ANONYMIZED_TELEMETRY=FALSE
 EOF
 fi
 
-echo
-echo "== Creating the Desktop icon"
 DESKTOP="${HOME}/Desktop/Moli Beans.command"
 cat > "$DESKTOP" <<EOF
 #!/bin/bash
@@ -143,6 +135,4 @@ exec "\$HOME/Library/MoliBeans/start-mac.sh"
 EOF
 chmod +x "$DESKTOP"
 
-echo
-echo "Install finished. Double-click Moli Beans on the Desktop."
-echo "The document library is already on this Mac."
+progress 3 100 "Install finished."

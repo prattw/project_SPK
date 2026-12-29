@@ -60,6 +60,9 @@ The drive's `README.txt` is the instruction sheet. In short:
 - Windows: double-click `Install on Windows.bat`
 - Mac: double-click `Install on Mac.command`
 
+A grey window shows four steps and a status bar. If the install fails, a
+message says why.
+
 The install copies the library onto that laptop. After that, the Desktop
 icon opens the app with no internet connection.
 
