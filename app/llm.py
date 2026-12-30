@@ -128,7 +128,7 @@ COMPLIANCE_FORMAT = """Format this answer like a USACE technical compliance revi
 - Label each item in bold with a status: **COMPLIANT**, **NON-COMPLIANT**, **PARTIALLY COMPLIANT**, or **NOT VERIFIED**, followed by the evidence.
 - Quote the source documents directly when the wording matters, and cite each fact inline using markdown links:
   `[Document Number, Page N](url)` — use the exact URL from the Available citations list when present.
-- Uploaded project files have no public URL: cite them as plain bracketed text — `[filename.pdf, Pages 6-7]` — never as a link or file path.
+- When a citation includes a local document URL, use that URL. Do not invent a public website link.
 - End with a "SUMMARY:" or "Recommended Approach:" section when the answer supports a decision.
 - Then add a "Confidence Assessment:" — a level (High/Medium/Low) with a percentage and 1-3 sentences explaining what would raise or lower it.
 - Close with this disclaimer:
@@ -140,7 +140,7 @@ CONVERSATIONAL_FORMAT = """Answer naturally and directly, like a knowledgeable U
 - Match the user's intent: Q&A, brainstorming, drafting, editing, policy analysis, or practical recommendations.
 - Use markdown when it helps (headings, lists, paragraphs) but do NOT force compliance-review templates or status labels unless the user explicitly asked for a compliance audit.
 - When you use facts from the provided context, cite inline: `[Document, Page N](url)` when URLs are available.
-- Uploaded project files have no public URL: cite them as plain bracketed text — `[filename.pdf, Pages 6-7]` — never as a link or file path.
+- When a citation includes a local document URL, use that URL. Do not invent a public website link.
 - For drafting, rewriting, or "improve this" requests, give concrete revised prose or bullet suggestions — grammar, clarity, missing maps/tables, structure, etc.
 - If context is insufficient, say briefly what is missing instead of repeating "NOT VERIFIED" for every point.
 - The retrieved document context may be unrelated to the question (e.g. leftover files from earlier in the session). If it is not relevant, ignore it entirely — answer directly and cite nothing rather than forcing unrelated citations.
@@ -437,19 +437,16 @@ def _format_citation_block(citations: list[dict] | None) -> str:
     if not citations:
         return ""
     lines = [
-        "Available citations. For library publications, cite with markdown links using these "
-        "exact URLs. For uploaded project files (marked 'uploaded file — cite as plain text'), "
-        "cite as plain bracketed text with the file name and page(s), e.g. "
-        "[Merced Chapter 5 - Data Collection and Communication Networks.pdf, Pages 6-7] — "
-        "never include a URL or file path for uploaded files:"
+        "Available citations. Cite with markdown links using these exact URLs. "
+        "A URL that starts with /download/ opens the document stored on this computer:"
     ]
     for c in citations[:24]:
         label = c.get("label") or c.get("source") or "Source"
         url = c.get("url") or ""
-        if url.startswith("/download/"):
-            lines.append(f"- [{label}] (uploaded file — cite as plain text, no link)")
-        else:
+        if url:
             lines.append(f"- [{label}]({url})")
+        else:
+            lines.append(f"- [{label}]")
     return "\n".join(lines) + "\n\n"
 
 

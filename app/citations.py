@@ -82,6 +82,7 @@ def build_citation(
     page_start: int | None = None,
     page_end: int | None = None,
     upload_origin: str | None = None,
+    passage: str | None = None,
 ) -> dict[str, str | int | None]:
     page = page_start
     if page_end and page_end != page_start and page_start is not None:
@@ -90,6 +91,10 @@ def build_citation(
         label = citation_label(source, doc_number, page)
 
     from app.downloads import document_link_url
+
+    passage_text = (passage or "").strip()
+    if len(passage_text) > 1200:
+        passage_text = passage_text[:1197].rstrip() + "…"
 
     return {
         "source": source,
@@ -103,6 +108,7 @@ def build_citation(
             source,
             upload_origin=upload_origin,
         ),
+        "passage": passage_text or None,
     }
 
 
@@ -162,6 +168,7 @@ def citations_from_chunks(chunks: list[dict]) -> list[dict]:
                 page_start=chunk.get("page_start"),
                 page_end=chunk.get("page_end"),
                 upload_origin=chunk.get("upload_origin"),
+                passage=chunk.get("text"),
             )
         )
     return out

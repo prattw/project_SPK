@@ -78,16 +78,18 @@ def document_link_url(
     upload_origin: str | None = None,
     official_lookup: dict | None = None,
 ) -> str:
-    """Return a USACE portal URL or a local download link for a document."""
+    """Return a local document link when the file is on this computer."""
     from app.citations import publication_url
+
+    # Field copies keep the library on disk and may have no internet. Open that
+    # file instead of the public USACE catalog or publications search page.
+    if source and resolve_data_file(source):
+        return download_url(source)
 
     if upload_origin == "user" and source:
         return download_url(source)
 
     if doc_number and has_official_publication(doc_number, official_lookup):
         return publication_url(doc_number, source)
-
-    if source and resolve_data_file(source):
-        return download_url(source)
 
     return publication_url(doc_number, source)

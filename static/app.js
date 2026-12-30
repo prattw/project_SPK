@@ -298,7 +298,7 @@ function inlineMd(s) {
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,;:!?)]|$)/g, "$1<em>$2</em>")
     .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+|\/download\/[^)]+)\)/g, '<a href="$2" class="doc-link">$1</a>');
 }
 
 function renderMarkdown(text) {
@@ -392,16 +392,14 @@ function renderMessage(role, text, sources = [], citations = [], steps = []) {
     div.appendChild(p);
   }
   if (citations?.length) {
+    div._citations = citations;
     const c = document.createElement("div");
     c.className = "citation-list";
     c.innerHTML =
       "Citations: " +
       citations
         .slice(0, 12)
-        .map(
-          (item) =>
-            `<a href="${escapeHtml(withToken(item.url))}"${documentLinkAttrs(item.url)}>${escapeHtml(item.label)}</a>`
-        )
+        .map((item, index) => citationAnchor(item, index))
         .join(" · ");
     div.appendChild(c);
   } else if (sources.length) {
@@ -761,9 +759,149 @@ function isLocalDownloadUrl(url) {
 
 function documentLinkAttrs(url) {
   if (isLocalDownloadUrl(url)) {
-    return ' download';
+    return ' class="doc-link"';
   }
   return ' target="_blank" rel="noopener"';
+}
+
+function citationAnchor(item, index) {
+  const href = escapeHtml(withToken(item.url || "#"));
+  const page = item.page != null ? ` data-page="${escapeHtml(String(item.page))}"` : "";
+  const source = item.source ? ` data-source="${escapeHtml(item.source)}"` : "";
+  return `<a href="${href}" class="doc-link citation-link" data-citation-index="${index}"${source}${page}>${escapeHtml(item.label)}</a>`;
+}
+
+let libraryDocs = [];
+
+function sourceFromDownloadUrl(url) {
+  if (!isLocalDownloadUrl(url)) return "";
+  const path = url.split("#")[0].split("?")[0];
+  try {
+    return decodeURIComponent(path.slice("/download/".length));
+  } catch {
+    return path.slice("/download/".length);
+  }
+}
+
+function findLibraryDoc(label, url) {
+  const source = sourceFromDownloadUrl(url || "");
+  if (source) {
+    return libraryDocs.find((doc) => doc.source === source) || { source };
+  }
+  const needle = (label || "").trim().toLowerCase();
+  if (!needle) return null;
+  return (
+    libraryDocs.find((doc) =>
+      [doc.source, doc.doc_number, doc.display_title, doc.title]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase() === needle)
+    ) || (/\.[A-Za-z0-9]{1,5}$/.test(label.trim()) ? { source: label.trim() } : null)
+  );
+}
+
+function documentViewUrl(source, page) {
+  let url = withToken(`/download/${encodeURIComponent(source)}?inline=1`);
+  if (page) url += `#page=${encodeURIComponent(String(page))}`;
+  return url;
+}
+
+function closeDocumentViewer() {
+  const viewer = document.getElementById("docViewer");
+  const frame = document.getElementById("docViewerFrame");
+  if (!viewer) return;
+  viewer.hidden = true;
+  if (frame) frame.removeAttribute("src");
+}
+
+function openDocumentViewer({ source, page, passage, label }) {
+  const viewer = document.getElementById("docViewer");
+  const title = document.getElementById("docViewerTitle");
+  const meta = document.getElementById("docViewerMeta");
+  const passageEl = document.getElementById("docViewerPassage");
+  const frame = document.getElementById("docViewerFrame");
+  const fallback = document.getElementById("docViewerFallback");
+  if (!viewer || !source) return;
+
+  title.textContent = label || source;
+  meta.textContent = page ? `Page ${page}` : source;
+  if (passage) {
+    passageEl.hidden = false;
+    passageEl.textContent = passage;
+  } else {
+    passageEl.hidden = true;
+    passageEl.textContent = "";
+  }
+
+  const isPdf = /\.pdf$/i.test(source);
+  if (isPdf) {
+    fallback.hidden = true;
+    frame.hidden = false;
+    frame.src = documentViewUrl(source, page || 1);
+  } else {
+    frame.hidden = true;
+    frame.removeAttribute("src");
+    fallback.hidden = false;
+    fallback.innerHTML = `<a class="doc-link" href="${escapeHtml(documentViewUrl(source))}">Open ${escapeHtml(source)}</a>`;
+  }
+  viewer.hidden = false;
+}
+
+function citationForLink(link) {
+  const message = link.closest(".msg");
+  const citations = message?._citations || [];
+  const index = Number(link.dataset.citationIndex);
+  if (Number.isInteger(index) && citations[index]) return citations[index];
+
+  const label = (link.textContent || "").trim().toLowerCase();
+  const matched = citations.find((item) => (item.label || "").trim().toLowerCase() === label);
+  if (matched) return matched;
+
+  const source = link.dataset.source || sourceFromDownloadUrl(link.getAttribute("href") || "");
+  if (!source) return null;
+  const pageMatch = (link.textContent || "").match(/Pages?\s+(\d+)/i);
+  return {
+    source,
+    page: link.dataset.page ? Number(link.dataset.page) : pageMatch ? Number(pageMatch[1]) : null,
+    label: link.textContent.trim(),
+    passage: null,
+  };
+}
+
+function handleDocumentLinkClick(event) {
+  const link = event.target.closest("a");
+  if (!link) return;
+
+  const libraryItem = link.closest(".library-item");
+  if (libraryItem) {
+    event.preventDefault();
+    const doc = findLibraryDoc(link.textContent, link.getAttribute("href") || "");
+    if (!doc?.source) {
+      showNotice("That document is not on this computer.", "error");
+      return;
+    }
+    openDocumentViewer({ source: doc.source, label: doc.doc_number || doc.source });
+    return;
+  }
+
+  const uploadLink = link.closest("#uploadList a");
+  if (uploadLink) {
+    const source = sourceFromDownloadUrl(uploadLink.getAttribute("href") || "");
+    if (!source) return;
+    event.preventDefault();
+    openDocumentViewer({ source, label: uploadLink.textContent.trim() });
+    return;
+  }
+
+  if (!link.closest(".msg.assistant")) return;
+  const citation = citationForLink(link);
+  if (!citation?.source) return;
+  event.preventDefault();
+  openDocumentViewer({
+    source: citation.source,
+    page: citation.page,
+    passage: citation.passage,
+    label: citation.label || citation.source,
+  });
 }
 
 function formatDocDate(iso) {
@@ -801,7 +939,7 @@ function renderDocGrid(container, docs, emptyMessage, options = {}) {
       ? `<button type="button" class="doc-delete" title="Remove from uploads" data-source="${escapeHtml(doc.source)}">×</button>`
       : "";
     row.innerHTML = `
-      <a href="${escapeHtml(withToken(href))}"${documentLinkAttrs(href)}>${escapeHtml(label)}</a>
+      <a href="${escapeHtml(withToken(href))}" class="doc-link" data-source="${escapeHtml(doc.source || "")}"${documentLinkAttrs(href)}>${escapeHtml(label)}</a>
       <span class="doc-type">${escapeHtml(typeLine)}</span>
       <span class="doc-date">${escapeHtml(formatDocDate(doc.updated_at || doc.indexed_at))}</span>
       ${deleteBtn}
@@ -858,7 +996,7 @@ function renderLibraryItem(doc) {
   const date = formatDocDate(doc.updated_at || doc.indexed_at);
   const dateHtml =
     date && date !== "—" ? `, published: ${escapeHtml(date)}` : ", published: —";
-  return `<div class="library-item"><a href="${href}"${documentLinkAttrs(doc.url || "")}>${label}</a>${secondaryHtml}<span class="lib-updated">${dateHtml}</span></div>`;
+  return `<div class="library-item"><a href="${href}" class="doc-link" data-source="${escapeHtml(doc.source || "")}"${documentLinkAttrs(doc.url || "")}>${label}</a>${secondaryHtml}<span class="lib-updated">${dateHtml}</span></div>`;
 }
 
 async function refreshLibraryLinks() {
@@ -875,6 +1013,7 @@ async function refreshLibraryLinks() {
       return;
     }
 
+    libraryDocs = data.documents;
     const bySource = new Map(data.documents.map((d) => [d.source, d]));
     const byDocNumber = new Map(
       data.documents.filter((d) => d.doc_number).map((d) => [d.doc_number, d])
@@ -886,12 +1025,13 @@ async function refreshLibraryLinks() {
       if (!doc?.url) return;
 
       link.href = withToken(doc.url);
+      link.dataset.source = doc.source || "";
+      link.classList.add("doc-link");
+      link.removeAttribute("download");
       if (isLocalDownloadUrl(doc.url)) {
-        link.setAttribute("download", "");
         link.removeAttribute("target");
         link.removeAttribute("rel");
       } else {
-        link.removeAttribute("download");
         link.setAttribute("target", "_blank");
         link.setAttribute("rel", "noopener");
       }
@@ -1535,8 +1675,12 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closeModal(aboutModal);
     closeModal(helpModal);
+    closeDocumentViewer();
   }
 });
+
+document.addEventListener("click", handleDocumentLinkClick);
+document.getElementById("docViewerClose")?.addEventListener("click", closeDocumentViewer);
 
 /* ---------- Init ---------- */
 

@@ -74,6 +74,7 @@ class Citation(BaseModel):
     page_end: int | None = None
     label: str
     url: str
+    passage: str | None = None
 
 
 class QueryResponse(BaseModel):
@@ -375,7 +376,7 @@ def list_files(request: Request) -> FilesResponse:
 
 
 @app.get("/download/{filename}")
-def download_file(request: Request, filename: str) -> FileResponse:
+def download_file(request: Request, filename: str, inline: bool = False) -> FileResponse:
     require_api_key(request)
 
     safe = Path(filename).name
@@ -390,7 +391,7 @@ def download_file(request: Request, filename: str) -> FileResponse:
         path,
         media_type=guess_media_type(path),
         filename=safe,
-        content_disposition_type="attachment",
+        content_disposition_type="inline" if inline else "attachment",
     )
 
 
