@@ -135,6 +135,7 @@
             <h2>Document Library</h2>
           </div>
           <p class="docs-desc">USACE policies, regulations, and publications indexed for retrieval.</p>
+          <p id="libraryStatus" class="docs-desc" hidden></p>
           <div class="library-sources">
             <h3 class="library-sources-title">USACE Publications — source listings</h3>
             <p class="library-sources-desc">These official category pages are checked for newly listed documents at the start of each session.</p>
@@ -2047,7 +2048,7 @@
         </div>
         <button type="button" id="docViewerClose" class="doc-viewer-close" title="Close document">&times;</button>
       </div>
-      <div class="doc-viewer-pagebar">
+      <div class="doc-viewer-pagebar" id="docViewerPagebar" hidden>
         <button type="button" id="docViewerPrev" class="doc-viewer-pagebtn">Previous</button>
         <span id="docViewerPageLabel" class="doc-viewer-meta"></span>
         <button type="button" id="docViewerNext" class="doc-viewer-pagebtn">Next</button>
@@ -2103,6 +2104,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=0.9.9"></script>
+  <script src="/static/app.js?v=0.9.11"></script>
 </body>
 </html>

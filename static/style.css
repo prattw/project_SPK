@@ -1082,6 +1082,8 @@ body {
   padding: 0.5rem 0;
 }
 
+.library-item[hidden] { display: none; }
+
 .library-item {
   font-size: 0.84rem;
   line-height: 1.55;
@@ -1342,6 +1344,8 @@ body {
   padding: 0.4rem 0.7rem;
   border-bottom: 1px solid var(--border);
 }
+
+.doc-viewer-pagebar[hidden] { display: none; }
 
 .doc-viewer-pagebtn {
   border: 1px solid var(--border);
