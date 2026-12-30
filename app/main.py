@@ -430,7 +430,7 @@ def document_page(
 @app.get("/library/resolve")
 def resolve_library_link(request: Request, q: str = "", hint: str = "") -> dict[str, str]:
     require_api_key(request)
-    path = resolve_library_document(q, hint)
+    path = resolve_stored_document(q, hint) or resolve_library_document(q, hint)
     if not path:
         raise HTTPException(status_code=404, detail="That document is not on this computer.")
     return {"source": path.name, "url": download_url(path.name)}

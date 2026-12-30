@@ -1,4 +1,4 @@
-"""Render one PDF page so the sidebar can show the cited passage."""
+"""Render one document page so the sidebar can show the source file."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from app.downloads import resolve_stored_document
 _LOCK = threading.Lock()
 _OPEN_DOCS: OrderedDict[str, pymupdf.Document] = OrderedDict()
 _OPEN_LIMIT = 3
+_PREVIEW_SUFFIXES = {".pdf", ".docx", ".xlsx", ".xlsm", ".pptx"}
 
 
 def _snippet_candidates(passage: str) -> list[str]:
@@ -43,9 +44,9 @@ def _open_pdf(path: Path) -> pymupdf.Document:
 
 
 def render_pdf_page(source: str, page: int = 1, passage: str = "", hint: str = "") -> tuple[bytes, int]:
-    """Return a JPEG of one PDF page and the document's page count."""
+    """Return a JPEG of one document page and the document's page count."""
     path = resolve_stored_document(source, hint)
-    if not path or path.suffix.lower() != ".pdf":
+    if not path or path.suffix.lower() not in _PREVIEW_SUFFIXES:
         raise FileNotFoundError(source)
 
     with _LOCK:
@@ -56,15 +57,18 @@ def render_pdf_page(source: str, page: int = 1, passage: str = "", hint: str = "
         index = min(max(page, 1), page_count) - 1
         pdf_page = doc[index]
         highlights = []
-        for snippet in _snippet_candidates(passage):
-            rects = pdf_page.search_for(snippet)
-            if not rects:
-                continue
-            for rect in rects[:6]:
-                annot = pdf_page.add_highlight_annot(rect)
-                if annot is not None:
-                    highlights.append(annot)
-            break
+        try:
+            for snippet in _snippet_candidates(passage):
+                rects = pdf_page.search_for(snippet)
+                if not rects:
+                    continue
+                for rect in rects[:6]:
+                    annot = pdf_page.add_highlight_annot(rect)
+                    if annot is not None:
+                        highlights.append(annot)
+                break
+        except Exception:
+            highlights = []
         try:
             # The sidebar is about one third of the window, so a modest scale is enough.
             pixmap = pdf_page.get_pixmap(matrix=pymupdf.Matrix(1.25, 1.25), annots=True, alpha=False)

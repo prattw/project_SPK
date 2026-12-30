@@ -93,6 +93,14 @@ def download_url(source: str) -> str:
     return f"/download/{quote(safe, safe='')}"
 
 
+def _pick_candidate(candidates: list[Path]) -> Path | None:
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    return sorted(candidates, key=lambda p: (len(p.parts), -p.stat().st_mtime))[0]
+
+
 def resolve_data_file(source: str) -> Path | None:
     """Locate an indexed file under the data directory by its source name."""
     if not source:
@@ -102,13 +110,20 @@ def resolve_data_file(source: str) -> Path | None:
     if not safe:
         return None
 
-    candidates = list(_file_index().get(safe.lower(), []))
-    if not candidates:
-        return None
-    if len(candidates) == 1:
-        return candidates[0]
+    index = _file_index()
+    found = _pick_candidate(list(index.get(safe.lower(), [])))
+    if found:
+        return found
 
-    return sorted(candidates, key=lambda p: (len(p.parts), -p.stat().st_mtime))[0]
+    # Catalog labels and disk names often differ only by spaces, underscores, or case.
+    needle = _norm(safe)
+    if not needle:
+        return None
+    normalized: list[Path] = []
+    for name, paths in index.items():
+        if _norm(name) == needle:
+            normalized.extend(paths)
+    return _pick_candidate(normalized)
 
 
 def resolve_library_document(query: str, hint: str = "") -> Path | None:
@@ -129,9 +144,13 @@ def resolve_library_document(query: str, hint: str = "") -> Path | None:
     hint_norms = {_norm(needle), _norm(Path(needle).stem)}
     for token in re.split(r"[,;]", hint or ""):
         token = token.strip()
-        if token and not token.lower().startswith("published"):
-            hint_norms.add(_norm(token))
-            hint_norms.add(_norm(Path(token).stem))
+        if not token:
+            continue
+        lowered = token.lower()
+        if lowered.startswith("published") or lowered.startswith("updated"):
+            continue
+        hint_norms.add(_norm(token))
+        hint_norms.add(_norm(Path(token).stem))
     hint_norms.discard("")
 
     stem_hits = [

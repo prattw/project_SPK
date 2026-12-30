@@ -1343,6 +1343,8 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
+.doc-viewer-pagebar[hidden] { display: none; }
+
 .doc-viewer-pagebtn {
   border: 1px solid var(--border);
   background: #fff;
