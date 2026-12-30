@@ -88,11 +88,6 @@ def _file_index() -> dict[str, list[Path]]:
     return _FILE_INDEX
 
 
-def warm_file_index() -> None:
-    """Build the library file index off the request path."""
-    _file_index()
-
-
 def download_url(source: str) -> str:
     safe = Path(source).name
     return f"/download/{quote(safe, safe='')}"

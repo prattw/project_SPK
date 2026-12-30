@@ -7,6 +7,24 @@ from app.context_budget import pack_chunks_for_llm
 from app.llm import _chat, _fit_prompt, local_context_char_budget, local_context_limits
 
 
+def test_ordinary_usace_question_does_not_run_submittal_searches():
+    from app.regulatory_retrieval import library_subqueries
+
+    queries = library_subqueries(
+        "Summarize USACE guidance on sustainability and energy efficiency in facilities."
+    )
+    assert queries == [
+        "Summarize USACE guidance on sustainability and energy efficiency in facilities."
+    ]
+
+
+def test_submittal_question_keeps_the_spec_searches():
+    from app.regulatory_retrieval import library_subqueries
+
+    queries = library_subqueries("What are the submittal requirements for resilient flooring?")
+    assert any("submittal" in query.lower() for query in queries[1:])
+
+
 def test_ungrounded_prompt_does_not_ask_for_invented_citations():
     from app.llm import _build_system_prompt
 

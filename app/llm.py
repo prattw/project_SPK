@@ -298,6 +298,18 @@ def _create_completion(
                 kwargs.pop("temperature", None)
                 continue
             if "reasoning_effort" in message or param == "reasoning_effort":
+                # Dropping this flag turns qwen3 thinking back on, and a basic
+                # question can then sit for several minutes. Ask Ollama's native
+                # API to skip thinking instead.
+                native = _native_chat_without_thinking(
+                    messages,
+                    model=kwargs["model"],
+                    temperature=kwargs.get("temperature"),
+                    max_tokens=kwargs.get("max_completion_tokens") or kwargs.get("max_tokens"),
+                    base_url=resolved_base_url,
+                )
+                if native is not None:
+                    return native
                 extra_body = dict(kwargs.get("extra_body") or {})
                 extra_body.pop("reasoning_effort", None)
                 if extra_body:
@@ -307,6 +319,51 @@ def _create_completion(
                 continue
             raise
     raise RuntimeError("Could not find compatible parameters for the configured model")
+
+
+def _native_chat_without_thinking(
+    messages: list[dict[str, Any]],
+    *,
+    model: str,
+    temperature: float | None,
+    max_tokens: int | None,
+    base_url: str | None,
+):
+    """Call Ollama's native chat API with thinking turned off."""
+    if not base_url or not _is_local_endpoint(base_url):
+        return None
+    import json
+    import urllib.request
+    from types import SimpleNamespace
+
+    root = base_url.rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3]
+    payload = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "think": False,
+        "options": {},
+    }
+    if temperature is not None:
+        payload["options"]["temperature"] = temperature
+    if max_tokens:
+        payload["options"]["num_predict"] = max_tokens
+    request = urllib.request.Request(
+        f"{root}/api/chat",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            body = json.loads(response.read().decode())
+    except Exception:
+        return None
+    content = ((body.get("message") or {}).get("content") or "").strip()
+    if not content:
+        return None
+    return SimpleNamespace(content=content, tool_calls=None)
 
 
 def _chat(

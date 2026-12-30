@@ -25,7 +25,6 @@ from app.config import settings
 from app.downloads import (
     clear_file_index,
     document_link_url,
-    warm_file_index,
     download_url,
     guess_media_type,
     resolve_data_file,
@@ -257,7 +256,6 @@ async def lifespan(_: FastAPI):
     # inline in lifespan) keeps startup instant so the deploy health check passes.
     if settings.warm_index_on_startup:
         threading.Thread(target=_warm_index, name="index-warmup", daemon=True).start()
-    threading.Thread(target=warm_file_index, name="file-index-warmup", daemon=True).start()
     yield
 
 

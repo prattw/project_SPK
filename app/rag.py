@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -45,6 +46,7 @@ class RAGService:
         self._collection = self._get_or_create_collection()
         self._library_sources_cache: list[str] | None = None
         self._documents_cache: list[dict[str, Any]] | None = None
+        self._documents_lock = threading.Lock()
 
     def _get_or_create_collection(self) -> Collection:
         return self._chroma.get_or_create_collection(
@@ -102,6 +104,12 @@ class RAGService:
         """Aggregate per-source metadata for the Documents tab."""
         if self._documents_cache is not None:
             return self._documents_cache
+        with self._documents_lock:
+            if self._documents_cache is not None:
+                return self._documents_cache
+            return self._build_documents_cache()
+
+    def _build_documents_cache(self) -> list[dict[str, Any]]:
         total = self.document_count
         if total == 0:
             return []

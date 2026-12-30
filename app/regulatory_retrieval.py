@@ -83,11 +83,20 @@ def expand_publication_refs(
     return found
 
 
+_SUBMITTAL_QUESTION_RE = re.compile(
+    r"\b(submittal|ufgs|specification|spec section|product data|01\s*33\s*00)\b",
+    re.IGNORECASE,
+)
+
+
 def library_subqueries(question: str) -> list[str]:
     """Build semantic search queries aimed at the indexed regulatory corpus."""
     base = question.strip()
     queries = [base]
-    if question_needs_library_regulations(base):
+    # The canned passes are about submittals and specs. Running them for every
+    # question that merely says "USACE" adds several embedding searches and
+    # makes an ordinary question wait on unrelated retrieval.
+    if _SUBMITTAL_QUESTION_RE.search(base):
         queries.extend(LIBRARY_SUBQUERIES)
     if re.search(r"\b8156\b", base, re.IGNORECASE):
         queries.extend(
