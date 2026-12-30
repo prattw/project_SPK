@@ -914,9 +914,11 @@ async function openDocumentViewer({ source, page, passage, label }) {
 
   title.textContent = label || source;
   meta.textContent = source;
+  fallback.hidden = false;
+  fallback.textContent = "Opening the cited page…";
   viewer.hidden = false;
 
-  const isPdf = /\.pdf$/i.test(source);
+  const isPdf = /\.pdf$/i.test(source) || page != null;
   if (!isPdf) {
     const image = document.getElementById("docViewerPage");
     if (image) image.hidden = true;
@@ -934,7 +936,6 @@ async function openDocumentViewer({ source, page, passage, label }) {
     label: label || source,
     objectUrl: viewerState.objectUrl || "",
   };
-  fallback.hidden = true;
   try {
     await showPdfPage();
   } catch (err) {
@@ -1019,23 +1020,12 @@ async function handleDocumentLinkClick(event) {
     return;
   }
   event.preventDefault();
-  try {
-    const params = new URLSearchParams({
-      q: citation.source || citation.label || "",
-      hint: `${citation.source || ""} ${citation.label || ""}`.trim(),
-    });
-    const res = await apiFetch(`/library/resolve?${params.toString()}`);
-    const data = await readJsonResponse(res);
-    const source = res.ok && data.source ? data.source : citation.source;
-    openDocumentViewer({
-      source,
-      page: citation.page,
-      passage: citation.passage,
-      label: citation.label || source,
-    });
-  } catch (err) {
-    showViewerMessage(err.message || "Could not open that document.");
-  }
+  openDocumentViewer({
+    source: citation.source,
+    page: citation.page,
+    passage: citation.passage,
+    label: citation.label || citation.source,
+  });
 }
 
 function formatDocDate(iso) {
@@ -1092,6 +1082,7 @@ async function deleteUpload(source) {
     const data = await readJsonResponse(res);
     if (!res.ok) throw new Error(data.detail || "Delete failed.");
     showNotice(data.message || "File removed.", "info");
+    clearFilesCache();
     await refreshUploads();
   } catch (err) {
     showNotice(err.message || "Could not delete file.", "error");
@@ -1139,8 +1130,7 @@ async function refreshLibraryLinks() {
   if (!libraryListEl || !recentEl) return;
 
   try {
-    const res = await apiFetch("/files");
-    const data = await readJsonResponse(res);
+    const { res, data } = await loadFiles();
     if (!res.ok || !data.documents?.length) {
       recentEl.hidden = true;
       recentEl.innerHTML = "";
@@ -1199,8 +1189,7 @@ async function refreshLibraryLinks() {
 
 async function refreshUploads() {
   try {
-    const res = await apiFetch("/files");
-    const data = await readJsonResponse(res);
+    const { res, data } = await loadFiles();
     if (!res.ok) {
       throw new Error(data.detail || "Could not load uploaded documents.");
     }
@@ -1447,6 +1436,7 @@ async function uploadFiles(files) {
       refreshSendButton();
     }
   }
+  clearFilesCache();
   await refreshUploads();
 }
 
@@ -1458,6 +1448,7 @@ async function handleFiles(files) {
   // do NOT touch isQuerying here (that flag is only for in-flight queries).
   await uploadFiles(files);
   // Reflect the newly shared upload(s) in the User Uploads tab immediately.
+  clearFilesCache();
   refreshUploads();
 }
 
@@ -1827,6 +1818,28 @@ document.getElementById("docViewerNext")?.addEventListener("click", () => {
 });
 
 /* ---------- Init ---------- */
+
+let filesRequest = null;
+let filesCache = null;
+
+function clearFilesCache() {
+  filesCache = null;
+  filesRequest = null;
+}
+
+async function loadFiles() {
+  if (filesCache) return filesCache;
+  if (!filesRequest) {
+    filesRequest = apiFetch("/files").then(async (res) => {
+      const data = await readJsonResponse(res);
+      filesCache = { res, data };
+      return filesCache;
+    }).finally(() => {
+      filesRequest = null;
+    });
+  }
+  return filesRequest;
+}
 
 async function initApp() {
   await loadLimits();

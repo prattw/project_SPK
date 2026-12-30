@@ -61,6 +61,20 @@ def library_roots() -> list[Path]:
     return unique
 
 
+def _index_roots(roots: list[Path]) -> dict[str, list[Path]]:
+    index: dict[str, list[Path]] = {}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+            for name in filenames:
+                if name.startswith("."):
+                    continue
+                index.setdefault(name.lower(), []).append(Path(dirpath) / name)
+    return index
+
+
 def _file_index() -> dict[str, list[Path]]:
     """Map lowercase filenames to matching files in the data and library folders."""
     global _FILE_INDEX, _FILE_INDEX_ROOT
@@ -69,33 +83,19 @@ def _file_index() -> dict[str, list[Path]]:
     if _FILE_INDEX is not None and _FILE_INDEX_ROOT == root_key:
         return _FILE_INDEX
 
-    index: dict[str, list[Path]] = {}
-    for root in roots:
-        if not root.exists():
-            continue
-        root_resolved = root.resolve()
-        for path in root.rglob("*"):
-            if not path.is_file() or path.name.startswith("."):
-                continue
-            if not _is_under_root(path, root_resolved):
-                continue
-            index.setdefault(path.name.lower(), []).append(path)
-    _FILE_INDEX = index
+    _FILE_INDEX = _index_roots(roots)
     _FILE_INDEX_ROOT = root_key
-    return index
+    return _FILE_INDEX
+
+
+def warm_file_index() -> None:
+    """Build the library file index off the request path."""
+    _file_index()
 
 
 def download_url(source: str) -> str:
     safe = Path(source).name
     return f"/download/{quote(safe, safe='')}"
-
-
-def _is_under_root(path: Path, root: Path) -> bool:
-    try:
-        path.resolve().relative_to(root.resolve())
-        return True
-    except ValueError:
-        return False
 
 
 def resolve_data_file(source: str) -> Path | None:
@@ -205,9 +205,9 @@ def document_link_url(
     """Return a local document link when the file is on this computer."""
     from app.citations import publication_url
 
-    # Field copies keep the library on disk and may have no internet. Open that
-    # file instead of the public USACE catalog or publications search page.
-    if source and resolve_data_file(source):
+    # Listing documents must stay fast. Do not walk the Master Library here.
+    # The viewer resolves the file when someone opens the link.
+    if source:
         return download_url(source)
 
     if upload_origin == "user" and source:

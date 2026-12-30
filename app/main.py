@@ -25,6 +25,7 @@ from app.config import settings
 from app.downloads import (
     clear_file_index,
     document_link_url,
+    warm_file_index,
     download_url,
     guess_media_type,
     resolve_data_file,
@@ -256,6 +257,7 @@ async def lifespan(_: FastAPI):
     # inline in lifespan) keeps startup instant so the deploy health check passes.
     if settings.warm_index_on_startup:
         threading.Thread(target=_warm_index, name="index-warmup", daemon=True).start()
+    threading.Thread(target=warm_file_index, name="file-index-warmup", daemon=True).start()
     yield
 
 
@@ -415,14 +417,14 @@ def document_page(
     from app.page_preview import render_pdf_page
 
     try:
-        png, page_count = render_pdf_page(source, page, passage, hint)
+        image, page_count = render_pdf_page(source, page, passage, hint)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="That document is not on this computer.")
     except Exception:
         raise HTTPException(status_code=422, detail="That page could not be shown.")
     return Response(
-        content=png,
-        media_type="image/png",
+        content=image,
+        media_type="image/jpeg",
         headers={"X-Page-Count": str(page_count), "Cache-Control": "no-store"},
     )
 

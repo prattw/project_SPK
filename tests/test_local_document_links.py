@@ -7,7 +7,10 @@ from app.downloads import document_link_url
 
 
 def test_document_link_prefers_the_local_file(monkeypatch):
-    monkeypatch.setattr("app.downloads.resolve_data_file", lambda source: object())
+    def fail_if_scanned(source):
+        raise AssertionError("listing documents should not scan the library")
+
+    monkeypatch.setattr("app.downloads.resolve_data_file", fail_if_scanned)
     url = document_link_url("UFC 4-010-01", "UFC_4-010-01.pdf")
     assert url == "/download/UFC_4-010-01.pdf"
 
@@ -84,7 +87,7 @@ def test_cited_page_renders_from_the_source_pdf(tmp_path, monkeypatch):
         "FAR, Page 1",
     )
     assert page_count == 1
-    assert png.startswith(b"\x89PNG")
+    assert png.startswith(b"\xff\xd8")
 
 
 def test_citation_keeps_the_cited_passage(monkeypatch):
