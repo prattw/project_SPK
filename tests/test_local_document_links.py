@@ -28,6 +28,21 @@ def test_library_label_resolves_to_the_stored_file(tmp_path, monkeypatch):
     assert found == target
 
 
+def test_download_finds_a_file_indexed_from_the_master_library(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data_local"
+    data_dir.mkdir()
+    library = tmp_path / "Master Library"
+    library.mkdir()
+    target = library / "ER 690-1-1213_Administrative Return Rights.pdf"
+    target.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr("app.downloads.settings.data_dir", str(data_dir))
+    monkeypatch.setenv("MOLI_LIBRARY", str(library))
+    from app.downloads import clear_file_index, resolve_data_file
+
+    clear_file_index()
+    assert resolve_data_file(target.name) == target
+
+
 def test_citation_keeps_the_cited_passage(monkeypatch):
     monkeypatch.setattr("app.downloads.resolve_data_file", lambda source: object())
     citation = build_citation(

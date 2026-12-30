@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import mimetypes
+import os
 import re
 from pathlib import Path
 from urllib.parse import quote
@@ -24,16 +25,54 @@ def _norm(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (value or "").lower())
 
 
+def library_roots() -> list[Path]:
+    """Folders that may hold indexed library files.
+
+    Bulk ingest reads the Master Library in place, so those PDFs often live
+    outside DATA_DIR. Downloads have to look in both places.
+    """
+    roots: list[Path] = [settings.data_path]
+    raw = os.environ.get("MOLI_LIBRARY") or os.environ.get("LIBRARY_DIRS") or ""
+    for part in re.split(r"[:;]", raw):
+        part = part.strip().strip('"')
+        if part:
+            roots.append(Path(part).expanduser())
+
+    roots.append(settings.data_path.parent / "DOCUMENTS for RAG")
+    roots.append(Path.home() / "Documents" / "Master Library")
+    roots.append(Path.home() / "Documents" / "Textbooks")
+
+    users = Path("/mnt/c/Users")
+    if users.is_dir():
+        for user_dir in users.iterdir():
+            if not user_dir.is_dir() or user_dir.name.startswith("."):
+                continue
+            roots.append(user_dir / "Documents" / "Master Library")
+            roots.append(user_dir / "Documents" / "Textbooks")
+
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = str(root)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(root)
+    return unique
+
+
 def _file_index() -> dict[str, list[Path]]:
-    """Map lowercase filenames to the matching files under the data directory."""
+    """Map lowercase filenames to matching files in the data and library folders."""
     global _FILE_INDEX, _FILE_INDEX_ROOT
-    root = settings.data_path
-    root_key = str(root.resolve()) if root.exists() else str(root)
+    roots = library_roots()
+    root_key = "|".join(str(root) for root in roots)
     if _FILE_INDEX is not None and _FILE_INDEX_ROOT == root_key:
         return _FILE_INDEX
 
     index: dict[str, list[Path]] = {}
-    if root.exists():
+    for root in roots:
+        if not root.exists():
+            continue
         root_resolved = root.resolve()
         for path in root.rglob("*"):
             if not path.is_file() or path.name.startswith("."):

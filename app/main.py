@@ -391,7 +391,7 @@ def download_file(request: Request, filename: str, inline: bool = False) -> File
         raise HTTPException(status_code=400, detail="Invalid filename.")
 
     path = resolve_data_file(safe)
-    if not path:
+    if not path or not path.is_file():
         raise HTTPException(status_code=404, detail="File not found.")
 
     return FileResponse(
