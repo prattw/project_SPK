@@ -168,4 +168,7 @@ def save_upload(content: bytes, filename: str) -> Path:
     safe_name = _safe_filename(filename)
     dest = settings.data_path / safe_name
     dest.write_bytes(content)
+    from app.downloads import clear_file_index
+
+    clear_file_index()
     return dest

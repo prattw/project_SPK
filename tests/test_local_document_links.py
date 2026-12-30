@@ -12,6 +12,22 @@ def test_document_link_prefers_the_local_file(monkeypatch):
     assert url == "/download/UFC_4-010-01.pdf"
 
 
+def test_library_label_resolves_to_the_stored_file(tmp_path, monkeypatch):
+    library = tmp_path / "Master Library"
+    library.mkdir()
+    target = library / "ARN43758-AR_1-10-000-WEB-1.pdf"
+    target.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr("app.downloads.settings.data_dir", str(tmp_path))
+    from app.downloads import clear_file_index, resolve_library_document
+
+    clear_file_index()
+    found = resolve_library_document(
+        "AR 1-10-000",
+        "AR 1-10-000, Arn43758-ar 1-10-000-web-1, published: —",
+    )
+    assert found == target
+
+
 def test_citation_keeps_the_cited_passage(monkeypatch):
     monkeypatch.setattr("app.downloads.resolve_data_file", lambda source: object())
     citation = build_citation(

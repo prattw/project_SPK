@@ -783,7 +783,11 @@ function sourceFromDownloadUrl(url) {
   }
 }
 
-function findLibraryDoc(label, url) {
+function findLibraryDoc(label, url, sourceHint) {
+  const hinted = (sourceHint || "").trim();
+  if (hinted) {
+    return libraryDocs.find((doc) => doc.source === hinted) || { source: hinted };
+  }
   const source = sourceFromDownloadUrl(url || "");
   if (source) {
     return libraryDocs.find((doc) => doc.source === source) || { source };
@@ -797,6 +801,44 @@ function findLibraryDoc(label, url) {
         .some((value) => String(value).toLowerCase() === needle)
     ) || (/\.[A-Za-z0-9]{1,5}$/.test(label.trim()) ? { source: label.trim() } : null)
   );
+}
+
+async function resolveLibrarySource(link) {
+  const local = findLibraryDoc(
+    link.textContent,
+    link.getAttribute("href") || "",
+    link.dataset.source || ""
+  );
+  if (local?.source) return local.source;
+
+  const item = link.closest(".library-item");
+  const params = new URLSearchParams({
+    q: (link.textContent || "").trim(),
+    hint: (item?.textContent || "").trim(),
+  });
+  const res = await apiFetch(`/library/resolve?${params.toString()}`);
+  const data = await readJsonResponse(res);
+  if (!res.ok || !data.source) return "";
+  return data.source;
+}
+
+function showViewerMessage(message) {
+  const viewer = document.getElementById("docViewer");
+  const title = document.getElementById("docViewerTitle");
+  const meta = document.getElementById("docViewerMeta");
+  const passageEl = document.getElementById("docViewerPassage");
+  const frame = document.getElementById("docViewerFrame");
+  const fallback = document.getElementById("docViewerFallback");
+  if (!viewer) return;
+  title.textContent = "Document";
+  meta.textContent = "";
+  passageEl.hidden = true;
+  passageEl.textContent = "";
+  frame.hidden = true;
+  frame.removeAttribute("src");
+  fallback.hidden = false;
+  fallback.textContent = message;
+  viewer.hidden = false;
 }
 
 function documentViewUrl(source, page) {
@@ -867,19 +909,23 @@ function citationForLink(link) {
   };
 }
 
-function handleDocumentLinkClick(event) {
+async function handleDocumentLinkClick(event) {
   const link = event.target.closest("a");
   if (!link) return;
 
   const libraryItem = link.closest(".library-item");
   if (libraryItem) {
     event.preventDefault();
-    const doc = findLibraryDoc(link.textContent, link.getAttribute("href") || "");
-    if (!doc?.source) {
-      showNotice("That document is not on this computer.", "error");
-      return;
+    try {
+      const source = await resolveLibrarySource(link);
+      if (!source) {
+        showViewerMessage("That document is not on this computer.");
+        return;
+      }
+      openDocumentViewer({ source, label: link.textContent.trim() || source });
+    } catch (err) {
+      showViewerMessage(err.message || "Could not open that document.");
     }
-    openDocumentViewer({ source: doc.source, label: doc.doc_number || doc.source });
     return;
   }
 
@@ -894,7 +940,29 @@ function handleDocumentLinkClick(event) {
 
   if (!link.closest(".msg.assistant")) return;
   const citation = citationForLink(link);
-  if (!citation?.source) return;
+  if (!citation?.source) {
+    const label = (link.textContent || "").trim();
+    if (!label) return;
+    event.preventDefault();
+    try {
+      const params = new URLSearchParams({ q: label, hint: label });
+      const res = await apiFetch(`/library/resolve?${params.toString()}`);
+      const data = await readJsonResponse(res);
+      if (!res.ok || !data.source) {
+        showViewerMessage("That document is not on this computer.");
+        return;
+      }
+      const pageMatch = label.match(/Pages?\s+(\d+)/i);
+      openDocumentViewer({
+        source: data.source,
+        page: pageMatch ? Number(pageMatch[1]) : null,
+        label,
+      });
+    } catch (err) {
+      showViewerMessage(err.message || "Could not open that document.");
+    }
+    return;
+  }
   event.preventDefault();
   openDocumentViewer({
     source: citation.source,

@@ -22,7 +22,14 @@ from app.auth import (
     roster_enabled,
 )
 from app.config import settings
-from app.downloads import document_link_url, guess_media_type, resolve_data_file
+from app.downloads import (
+    clear_file_index,
+    document_link_url,
+    download_url,
+    guess_media_type,
+    resolve_data_file,
+    resolve_library_document,
+)
 from app.ingest import INGESTABLE_EXTENSIONS, ingest_directory, ingest_path, pdf_needs_background, save_upload
 from app.jobs import (
     get_job,
@@ -395,6 +402,15 @@ def download_file(request: Request, filename: str, inline: bool = False) -> File
     )
 
 
+@app.get("/library/resolve")
+def resolve_library_link(request: Request, q: str = "", hint: str = "") -> dict[str, str]:
+    require_api_key(request)
+    path = resolve_library_document(q, hint)
+    if not path:
+        raise HTTPException(status_code=404, detail="That document is not on this computer.")
+    return {"source": path.name, "url": download_url(path.name)}
+
+
 @app.delete("/files/{filename}")
 def delete_file(request: Request, filename: str) -> dict[str, str | int]:
     require_api_key(request)
@@ -416,6 +432,7 @@ def delete_file(request: Request, filename: str) -> dict[str, str | int]:
     path = resolve_data_file(safe)
     if path and path.is_file():
         path.unlink()
+        clear_file_index()
 
     return {"message": f"Deleted {safe}.", "chunks_removed": chunks}
 
