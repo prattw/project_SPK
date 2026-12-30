@@ -1334,24 +1334,45 @@ body {
   cursor: pointer;
 }
 
-.doc-viewer-passage {
-  margin: 0;
-  padding: 0.65rem 0.8rem;
-  max-height: 28%;
-  overflow: auto;
+.doc-viewer-pagebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.4rem 0.7rem;
   border-bottom: 1px solid var(--border);
-  background: #f7f5ef;
-  font-size: 0.78rem;
-  line-height: 1.4;
-  white-space: pre-wrap;
 }
 
-.doc-viewer-frame {
-  flex: 1;
-  width: 100%;
-  border: 0;
-  background: #525659;
+.doc-viewer-pagebtn {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.74rem;
+  cursor: pointer;
 }
+
+.doc-viewer-pagebtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.doc-viewer-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #f4f1ea;
+}
+
+.doc-viewer-page {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fff;
+}
+
+.doc-viewer-page[hidden] { display: none; }
 
 .doc-viewer-fallback {
   margin: 0;

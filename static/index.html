@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{APP_NAME}} — USACE Policies and Publications SI Assistant</title>
   {{APP_ICON_TAG}}
-  <link rel="stylesheet" href="/static/style.css?v=0.9.7" />
+  <link rel="stylesheet" href="/static/style.css?v=0.9.8" />
 </head>
 <body>
   <!-- Email login gate (first screen) -->
@@ -2047,8 +2047,14 @@
         </div>
         <button type="button" id="docViewerClose" class="doc-viewer-close" title="Close document">&times;</button>
       </div>
-      <blockquote id="docViewerPassage" class="doc-viewer-passage" hidden></blockquote>
-      <iframe id="docViewerFrame" class="doc-viewer-frame" title="Document passage"></iframe>
+      <div class="doc-viewer-pagebar">
+        <button type="button" id="docViewerPrev" class="doc-viewer-pagebtn">Previous</button>
+        <span id="docViewerPageLabel" class="doc-viewer-meta"></span>
+        <button type="button" id="docViewerNext" class="doc-viewer-pagebtn">Next</button>
+      </div>
+      <div id="docViewerScroll" class="doc-viewer-scroll">
+        <img id="docViewerPage" class="doc-viewer-page" alt="Document page" hidden />
+      </div>
       <p id="docViewerFallback" class="doc-viewer-fallback" hidden></p>
     </aside>
   </div>
@@ -2097,6 +2103,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=0.9.7"></script>
+  <script src="/static/app.js?v=0.9.8"></script>
 </body>
 </html>

@@ -822,20 +822,21 @@ async function resolveLibrarySource(link) {
   return data.source;
 }
 
+let viewerState = { source: "", page: 1, pageCount: 1, passage: "", label: "", objectUrl: "" };
+
 function showViewerMessage(message) {
   const viewer = document.getElementById("docViewer");
   const title = document.getElementById("docViewerTitle");
   const meta = document.getElementById("docViewerMeta");
-  const passageEl = document.getElementById("docViewerPassage");
-  const frame = document.getElementById("docViewerFrame");
+  const image = document.getElementById("docViewerPage");
   const fallback = document.getElementById("docViewerFallback");
   if (!viewer) return;
   title.textContent = "Document";
   meta.textContent = "";
-  passageEl.hidden = true;
-  passageEl.textContent = "";
-  frame.hidden = true;
-  frame.removeAttribute("src");
+  if (image) {
+    image.hidden = true;
+    image.removeAttribute("src");
+  }
   fallback.hidden = false;
   fallback.textContent = message;
   viewer.hidden = false;
@@ -849,43 +850,97 @@ function documentViewUrl(source, page) {
 
 function closeDocumentViewer() {
   const viewer = document.getElementById("docViewer");
-  const frame = document.getElementById("docViewerFrame");
+  const image = document.getElementById("docViewerPage");
   if (!viewer) return;
   viewer.hidden = true;
-  if (frame) frame.removeAttribute("src");
+  if (viewerState.objectUrl) {
+    URL.revokeObjectURL(viewerState.objectUrl);
+    viewerState.objectUrl = "";
+  }
+  if (image) {
+    image.hidden = true;
+    image.removeAttribute("src");
+  }
 }
 
-function openDocumentViewer({ source, page, passage, label }) {
+function updateViewerPageButtons() {
+  const prev = document.getElementById("docViewerPrev");
+  const next = document.getElementById("docViewerNext");
+  const label = document.getElementById("docViewerPageLabel");
+  if (label) label.textContent = `Page ${viewerState.page} of ${viewerState.pageCount}`;
+  if (prev) prev.disabled = viewerState.page <= 1;
+  if (next) next.disabled = viewerState.page >= viewerState.pageCount;
+}
+
+async function showPdfPage() {
+  const image = document.getElementById("docViewerPage");
+  const fallback = document.getElementById("docViewerFallback");
+  const scroll = document.getElementById("docViewerScroll");
+  if (!image || !viewerState.source) return;
+
+  const params = new URLSearchParams({
+    source: viewerState.source,
+    page: String(viewerState.page || 1),
+    hint: viewerState.label || viewerState.source,
+  });
+  if (viewerState.passage && viewerState.page === (viewerState.citedPage || viewerState.page)) {
+    params.set("passage", viewerState.passage.slice(0, 240));
+  }
+  const res = await apiFetch(`/document/page?${params.toString()}`);
+  if (!res.ok) {
+    image.hidden = true;
+    fallback.hidden = false;
+    fallback.textContent = "That document page is not on this computer.";
+    return;
+  }
+  viewerState.pageCount = Number(res.headers.get("X-Page-Count") || viewerState.page || 1);
+  const blob = await res.blob();
+  if (viewerState.objectUrl) URL.revokeObjectURL(viewerState.objectUrl);
+  viewerState.objectUrl = URL.createObjectURL(blob);
+  image.src = viewerState.objectUrl;
+  image.hidden = false;
+  fallback.hidden = true;
+  fallback.textContent = "";
+  if (scroll) scroll.scrollTop = 0;
+  updateViewerPageButtons();
+}
+
+async function openDocumentViewer({ source, page, passage, label }) {
   const viewer = document.getElementById("docViewer");
   const title = document.getElementById("docViewerTitle");
   const meta = document.getElementById("docViewerMeta");
-  const passageEl = document.getElementById("docViewerPassage");
-  const frame = document.getElementById("docViewerFrame");
   const fallback = document.getElementById("docViewerFallback");
   if (!viewer || !source) return;
 
   title.textContent = label || source;
-  meta.textContent = page ? `Page ${page}` : source;
-  if (passage) {
-    passageEl.hidden = false;
-    passageEl.textContent = passage;
-  } else {
-    passageEl.hidden = true;
-    passageEl.textContent = "";
-  }
+  meta.textContent = source;
+  viewer.hidden = false;
 
   const isPdf = /\.pdf$/i.test(source);
-  if (isPdf) {
-    fallback.hidden = true;
-    frame.hidden = false;
-    frame.src = documentViewUrl(source, page || 1);
-  } else {
-    frame.hidden = true;
-    frame.removeAttribute("src");
+  if (!isPdf) {
+    const image = document.getElementById("docViewerPage");
+    if (image) image.hidden = true;
     fallback.hidden = false;
     fallback.innerHTML = `<a class="doc-link" href="${escapeHtml(documentViewUrl(source))}">Open ${escapeHtml(source)}</a>`;
+    return;
   }
-  viewer.hidden = false;
+
+  viewerState = {
+    source,
+    page: page || 1,
+    citedPage: page || 1,
+    pageCount: page || 1,
+    passage: passage || "",
+    label: label || source,
+    objectUrl: viewerState.objectUrl || "",
+  };
+  fallback.hidden = true;
+  try {
+    await showPdfPage();
+  } catch (err) {
+    fallback.hidden = false;
+    fallback.textContent = err.message || "That document page could not be shown.";
+  }
 }
 
 function citationForLink(link) {
@@ -964,12 +1019,23 @@ async function handleDocumentLinkClick(event) {
     return;
   }
   event.preventDefault();
-  openDocumentViewer({
-    source: citation.source,
-    page: citation.page,
-    passage: citation.passage,
-    label: citation.label || citation.source,
-  });
+  try {
+    const params = new URLSearchParams({
+      q: citation.source || citation.label || "",
+      hint: `${citation.source || ""} ${citation.label || ""}`.trim(),
+    });
+    const res = await apiFetch(`/library/resolve?${params.toString()}`);
+    const data = await readJsonResponse(res);
+    const source = res.ok && data.source ? data.source : citation.source;
+    openDocumentViewer({
+      source,
+      page: citation.page,
+      passage: citation.passage,
+      label: citation.label || source,
+    });
+  } catch (err) {
+    showViewerMessage(err.message || "Could not open that document.");
+  }
 }
 
 function formatDocDate(iso) {
@@ -1749,6 +1815,16 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("click", handleDocumentLinkClick);
 document.getElementById("docViewerClose")?.addEventListener("click", closeDocumentViewer);
+document.getElementById("docViewerPrev")?.addEventListener("click", () => {
+  if (viewerState.page <= 1) return;
+  viewerState.page -= 1;
+  showPdfPage();
+});
+document.getElementById("docViewerNext")?.addEventListener("click", () => {
+  if (viewerState.page >= viewerState.pageCount) return;
+  viewerState.page += 1;
+  showPdfPage();
+});
 
 /* ---------- Init ---------- */
 

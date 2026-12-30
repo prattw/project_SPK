@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -29,6 +29,7 @@ from app.downloads import (
     guess_media_type,
     resolve_data_file,
     resolve_library_document,
+    resolve_stored_document,
 )
 from app.ingest import INGESTABLE_EXTENSIONS, ingest_directory, ingest_path, pdf_needs_background, save_upload
 from app.jobs import (
@@ -390,7 +391,7 @@ def download_file(request: Request, filename: str, inline: bool = False) -> File
     if not safe or safe != filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
 
-    path = resolve_data_file(safe)
+    path = resolve_stored_document(safe)
     if not path or not path.is_file():
         raise HTTPException(status_code=404, detail="File not found.")
 
@@ -399,6 +400,30 @@ def download_file(request: Request, filename: str, inline: bool = False) -> File
         media_type=guess_media_type(path),
         filename=safe,
         content_disposition_type="inline" if inline else "attachment",
+    )
+
+
+@app.get("/document/page")
+def document_page(
+    request: Request,
+    source: str = "",
+    page: int = 1,
+    passage: str = "",
+    hint: str = "",
+) -> Response:
+    require_api_key(request)
+    from app.page_preview import render_pdf_page
+
+    try:
+        png, page_count = render_pdf_page(source, page, passage, hint)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="That document is not on this computer.")
+    except Exception:
+        raise HTTPException(status_code=422, detail="That page could not be shown.")
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"X-Page-Count": str(page_count), "Cache-Control": "no-store"},
     )
 
 

@@ -151,7 +151,8 @@ def resolve_library_document(query: str, hint: str = "") -> Path | None:
 
     from app.doc_metadata import infer_doc_metadata
 
-    query_norm = _norm(needle)
+    query_stem = Path(needle).stem if Path(needle).suffix else needle
+    query_norm = _norm(query_stem) or _norm(needle)
     number_hits: list[Path] = []
     if query_norm:
         for path in files:
@@ -172,6 +173,11 @@ def resolve_library_document(query: str, hint: str = "") -> Path | None:
         chosen = hinted or number_hits
         return sorted(chosen, key=lambda p: (len(p.parts), -p.stat().st_mtime))[0]
     return None
+
+
+def resolve_stored_document(source: str, hint: str = "") -> Path | None:
+    """Find a stored library or upload file from its indexed name or label."""
+    return resolve_data_file(source) or resolve_library_document(source, hint)
 
 
 def guess_media_type(path: Path) -> str:

@@ -43,6 +43,50 @@ def test_download_finds_a_file_indexed_from_the_master_library(tmp_path, monkeyp
     assert resolve_data_file(target.name) == target
 
 
+def test_far_filename_resolves_from_the_master_library(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data_local"
+    data_dir.mkdir()
+    library = tmp_path / "Master Library"
+    library.mkdir()
+    target = library / "FAR.pdf"
+    target.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr("app.downloads.settings.data_dir", str(data_dir))
+    monkeypatch.setenv("MOLI_LIBRARY", str(library))
+    from app.downloads import clear_file_index, resolve_stored_document
+
+    clear_file_index()
+    assert resolve_stored_document("FAR.pdf", "FAR, Page 1235") == target
+
+
+def test_cited_page_renders_from_the_source_pdf(tmp_path, monkeypatch):
+    import pymupdf
+
+    data_dir = tmp_path / "data_local"
+    data_dir.mkdir()
+    library = tmp_path / "Master Library"
+    library.mkdir()
+    target = library / "FAR.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "The contracting officer may issue a change order.")
+    doc.save(target)
+    doc.close()
+    monkeypatch.setattr("app.downloads.settings.data_dir", str(data_dir))
+    monkeypatch.setenv("MOLI_LIBRARY", str(library))
+    from app.downloads import clear_file_index
+    from app.page_preview import render_pdf_page
+
+    clear_file_index()
+    png, page_count = render_pdf_page(
+        "FAR.pdf",
+        1,
+        "The contracting officer may issue a change order.",
+        "FAR, Page 1",
+    )
+    assert page_count == 1
+    assert png.startswith(b"\x89PNG")
+
+
 def test_citation_keeps_the_cited_passage(monkeypatch):
     monkeypatch.setattr("app.downloads.resolve_data_file", lambda source: object())
     citation = build_citation(
