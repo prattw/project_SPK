@@ -3,24 +3,94 @@
 from __future__ import annotations
 
 import mimetypes
+import os
+import re
 from pathlib import Path
 from urllib.parse import quote
 
 from app.config import settings
 from app.usace_dates import load_official_publications, official_fields
 
+_FILE_INDEX: dict[str, list[Path]] | None = None
+_FILE_INDEX_ROOT: str | None = None
+
+
+def clear_file_index() -> None:
+    global _FILE_INDEX, _FILE_INDEX_ROOT
+    _FILE_INDEX = None
+    _FILE_INDEX_ROOT = None
+
+
+def _norm(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+
+def library_roots() -> list[Path]:
+    """Folders that may hold indexed library files.
+
+    Bulk ingest reads the Master Library in place, so those PDFs often live
+    outside DATA_DIR. Downloads have to look in both places.
+    """
+    roots: list[Path] = [settings.data_path]
+    raw = os.environ.get("MOLI_LIBRARY") or os.environ.get("LIBRARY_DIRS") or ""
+    for part in re.split(r"[:;]", raw):
+        part = part.strip().strip('"')
+        if part:
+            roots.append(Path(part).expanduser())
+
+    roots.append(settings.data_path.parent / "DOCUMENTS for RAG")
+    roots.append(Path.home() / "Documents" / "Master Library")
+    roots.append(Path.home() / "Documents" / "Textbooks")
+
+    users = Path("/mnt/c/Users")
+    if users.is_dir():
+        for user_dir in users.iterdir():
+            if not user_dir.is_dir() or user_dir.name.startswith("."):
+                continue
+            roots.append(user_dir / "Documents" / "Master Library")
+            roots.append(user_dir / "Documents" / "Textbooks")
+
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = str(root)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(root)
+    return unique
+
+
+def _index_roots(roots: list[Path]) -> dict[str, list[Path]]:
+    index: dict[str, list[Path]] = {}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+            for name in filenames:
+                if name.startswith("."):
+                    continue
+                index.setdefault(name.lower(), []).append(Path(dirpath) / name)
+    return index
+
+
+def _file_index() -> dict[str, list[Path]]:
+    """Map lowercase filenames to matching files in the data and library folders."""
+    global _FILE_INDEX, _FILE_INDEX_ROOT
+    roots = library_roots()
+    root_key = "|".join(str(root) for root in roots)
+    if _FILE_INDEX is not None and _FILE_INDEX_ROOT == root_key:
+        return _FILE_INDEX
+
+    _FILE_INDEX = _index_roots(roots)
+    _FILE_INDEX_ROOT = root_key
+    return _FILE_INDEX
+
 
 def download_url(source: str) -> str:
     safe = Path(source).name
     return f"/download/{quote(safe, safe='')}"
-
-
-def _is_under_root(path: Path, root: Path) -> bool:
-    try:
-        path.resolve().relative_to(root.resolve())
-        return True
-    except ValueError:
-        return False
 
 
 def resolve_data_file(source: str) -> Path | None:
@@ -29,31 +99,80 @@ def resolve_data_file(source: str) -> Path | None:
         return None
 
     safe = Path(source).name
-    if not safe or safe != source.strip():
+    if not safe:
         return None
 
-    root = settings.data_path
-    if not root.exists():
-        return None
-
-    root_resolved = root.resolve()
-    candidates: list[Path] = []
-
-    direct = root / safe
-    if direct.is_file() and _is_under_root(direct, root_resolved):
-        candidates.append(direct)
-
-    for path in root.rglob(safe):
-        if path.is_file() and _is_under_root(path, root_resolved):
-            if path not in candidates:
-                candidates.append(path)
-
+    candidates = list(_file_index().get(safe.lower(), []))
     if not candidates:
         return None
     if len(candidates) == 1:
         return candidates[0]
 
     return sorted(candidates, key=lambda p: (len(p.parts), -p.stat().st_mtime))[0]
+
+
+def resolve_library_document(query: str, hint: str = "") -> Path | None:
+    """Find a library file from a document label, filename, or nearby title."""
+    needle = (query or "").strip()
+    context = f"{needle} {hint or ''}".strip()
+    if not needle and not context:
+        return None
+
+    direct = resolve_data_file(needle)
+    if direct:
+        return direct
+
+    files = [path for paths in _file_index().values() for path in paths]
+    if not files:
+        return None
+
+    hint_norms = {_norm(needle), _norm(Path(needle).stem)}
+    for token in re.split(r"[,;]", hint or ""):
+        token = token.strip()
+        if token and not token.lower().startswith("published"):
+            hint_norms.add(_norm(token))
+            hint_norms.add(_norm(Path(token).stem))
+    hint_norms.discard("")
+
+    stem_hits = [
+        path
+        for path in files
+        if _norm(path.name) in hint_norms or _norm(path.stem) in hint_norms
+    ]
+    if len(stem_hits) == 1:
+        return stem_hits[0]
+    if len(stem_hits) > 1:
+        return sorted(stem_hits, key=lambda p: (len(p.parts), -p.stat().st_mtime))[0]
+
+    from app.doc_metadata import infer_doc_metadata
+
+    query_stem = Path(needle).stem if Path(needle).suffix else needle
+    query_norm = _norm(query_stem) or _norm(needle)
+    number_hits: list[Path] = []
+    if query_norm:
+        for path in files:
+            meta = infer_doc_metadata(path.name)
+            doc_number = meta.get("doc_number") or ""
+            if doc_number and _norm(doc_number) == query_norm:
+                number_hits.append(path)
+            elif query_norm and query_norm in _norm(path.stem) and len(query_norm) >= 6:
+                number_hits.append(path)
+    if len(number_hits) == 1:
+        return number_hits[0]
+    if len(number_hits) > 1:
+        hinted = [
+            path
+            for path in number_hits
+            if any(part and part in _norm(path.stem) for part in hint_norms if len(part) >= 6)
+        ]
+        chosen = hinted or number_hits
+        return sorted(chosen, key=lambda p: (len(p.parts), -p.stat().st_mtime))[0]
+    return None
+
+
+def resolve_stored_document(source: str, hint: str = "") -> Path | None:
+    """Find a stored library or upload file from its indexed name or label."""
+    return resolve_data_file(source) or resolve_library_document(source, hint)
 
 
 def guess_media_type(path: Path) -> str:
@@ -78,16 +197,18 @@ def document_link_url(
     upload_origin: str | None = None,
     official_lookup: dict | None = None,
 ) -> str:
-    """Return a USACE portal URL or a local download link for a document."""
+    """Return a local document link when the file is on this computer."""
     from app.citations import publication_url
+
+    # Listing documents must stay fast. Do not walk the Master Library here.
+    # The viewer resolves the file when someone opens the link.
+    if source:
+        return download_url(source)
 
     if upload_origin == "user" and source:
         return download_url(source)
 
     if doc_number and has_official_publication(doc_number, official_lookup):
         return publication_url(doc_number, source)
-
-    if source and resolve_data_file(source):
-        return download_url(source)
 
     return publication_url(doc_number, source)

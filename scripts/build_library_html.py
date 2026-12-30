@@ -72,7 +72,7 @@ def _entry_html(entry: dict, official_lookup: dict) -> str | None:
     label = doc_number or filename
     part = extract_part(filename)
     part_html = f', <span class="lib-part">{html.escape(part)}</span>' if part else ""
-    download_attr = ' download' if url.startswith("/download/") else ""
+    download_attr = ""
     target_attr = "" if url.startswith("/download/") else ' target="_blank" rel="noopener"'
     return (
         f'<div class="library-item">'

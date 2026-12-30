@@ -9,7 +9,9 @@ venv/
 # RAG artifacts
 data/*
 !data/.gitkeep
+data_local/
 chroma_db/
+chroma_db_local/
 
 # Auth / WebAuthn credential store — never commit
 auth.db
@@ -26,3 +28,6 @@ catalog/
 
 # Logs
 *.log
+
+# Thumb-drive build output
+dist/

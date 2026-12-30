@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{{APP_NAME}} — USACE Policies and Publications AI Assistant</title>
+  <title>{{APP_NAME}} — USACE Policies and Publications SI Assistant</title>
   {{APP_ICON_TAG}}
-  <link rel="stylesheet" href="/static/style.css?v=0.9.5" />
+  <link rel="stylesheet" href="/static/style.css?v=0.9.9" />
 </head>
 <body>
   <!-- Email login gate (first screen) -->
@@ -34,7 +34,7 @@
   <header class="topbar">
     <div class="brand">
       <img class="logo" src="/static/img/sac-district-seal.png" alt="USACE Sacramento District seal" />
-      <span class="brand-title">{{APP_NAME}} &mdash; USACE Policies and Publications AI Assistant</span>
+      <span class="brand-title">{{APP_NAME}} &mdash; USACE Policies and Publications SI Assistant</span>
       <span class="badge" id="versionBadge">BETA</span>
     </div>
     <div class="topbar-right">
@@ -47,7 +47,7 @@
   <nav class="tabbar">
     <button type="button" class="tab active" data-view="chat">
       <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 3C6.5 3 2 6.6 2 11c0 2.2 1.1 4.2 3 5.6V21l3.6-2c1.1.3 2.2.4 3.4.4 5.5 0 10-3.6 10-8S17.5 3 12 3z"/></svg>
-      AI Assistant
+      SI Assistant
     </button>
     <button type="button" class="tab" data-view="library">
       <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.5L18.5 9z"/></svg>
@@ -107,6 +107,7 @@
 
         <!-- Composer -->
         <form id="chatForm" class="composer-wrap">
+          <p class="composer-notice"><strong>Maximum file size is 780 MB</strong></p>
           <p class="composer-notice"><strong>Large files take time to process, expect a 3-15 minute wait after prompting.</strong></p>
           <div class="composer">
             <label class="composer-add" title="Upload documents">
@@ -2037,6 +2038,25 @@
         </div>
       </section>
     </main>
+
+    <aside id="docViewer" class="doc-viewer" hidden>
+      <div class="doc-viewer-head">
+        <div>
+          <strong id="docViewerTitle">Document</strong>
+          <div id="docViewerMeta" class="doc-viewer-meta"></div>
+        </div>
+        <button type="button" id="docViewerClose" class="doc-viewer-close" title="Close document">&times;</button>
+      </div>
+      <div class="doc-viewer-pagebar">
+        <button type="button" id="docViewerPrev" class="doc-viewer-pagebtn">Previous</button>
+        <span id="docViewerPageLabel" class="doc-viewer-meta"></span>
+        <button type="button" id="docViewerNext" class="doc-viewer-pagebtn">Next</button>
+      </div>
+      <div id="docViewerScroll" class="doc-viewer-scroll">
+        <img id="docViewerPage" class="doc-viewer-page" alt="Document page" hidden />
+      </div>
+      <p id="docViewerFallback" class="doc-viewer-fallback" hidden></p>
+    </aside>
   </div>
 
   <!-- About modal -->
@@ -2044,7 +2064,7 @@
     <div class="modal">
       <button type="button" class="modal-close" data-close>&times;</button>
       <h2>About {{APP_NAME}}</h2>
-      <p>{{APP_NAME}} is a retrieval-augmented AI assistant for USACE construction documents. Upload PDFs, schedules, models, and office documents, then ask questions grounded in your library.</p>
+      <p>{{APP_NAME}} is a retrieval-augmented SI assistant for USACE construction documents. Upload PDFs, schedules, models, and office documents, then ask questions grounded in your library.</p>
       <h3>Official USACE libraries</h3>
       <ul>
         <li><a href="https://www.publications.usace.army.mil/" target="_blank" rel="noopener">USACE Publications</a> &mdash; ERs, EMs, EPs, ECs</li>
@@ -2083,6 +2103,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=0.9.5"></script>
+  <script src="/static/app.js?v=0.9.9"></script>
 </body>
 </html>

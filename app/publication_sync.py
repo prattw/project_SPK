@@ -123,6 +123,17 @@ def check_publication_sites(force: bool = False) -> dict:
     Fetch USACE publication listing pages and report links not seen before.
     Results are cached for 6 hours unless force=True.
     """
+    if settings.offline_only:
+        return {
+            "status": "ok",
+            "last_sync": None,
+            "sites_checked": 0,
+            "links_found": 0,
+            "new_publications": [],
+            "errors": [],
+            "message": "This copy runs without internet. Publication sites were not checked.",
+        }
+
     state = load_sync_state()
     last = state.get("last_sync")
     if not force and last:

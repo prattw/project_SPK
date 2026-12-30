@@ -74,7 +74,7 @@ def format_chunk_for_prompt(chunk: dict) -> str:
         label = f"{name} (Section {spec_section})"
     else:
         label = name
-    return f"[{label}]\n{chunk['text']}"
+    return f"[{label}]\n{chunk.get('text') or ''}"
 
 
 def _is_library_chunk(chunk: dict[str, Any], focus_set: set[str]) -> bool:
@@ -122,7 +122,7 @@ def pack_chunks_for_llm(
         for source in focus_sources or []:
             focus_ranked = [c for c in ranked if c.get("source") == source][:per_focus]
             for chunk in focus_ranked:
-                key = f"{chunk.get('source')}:{chunk.get('page_start')}:{chunk.get('text', '')[:80]}"
+                key = f"{chunk.get('source')}:{chunk.get('page_start')}:{(chunk.get('text') or '')[:80]}"
                 if chunk not in preselected:
                     preselected.append(chunk)
 
@@ -156,11 +156,11 @@ def pack_chunks_for_llm(
         per_source[source] = per_source.get(source, 0) + 1
 
     pre_keys = {
-        f"{c.get('source')}:{c.get('page_start')}:{c.get('text', '')[:80]}" for c in preselected
+        f"{c.get('source')}:{c.get('page_start')}:{(c.get('text') or '')[:80]}" for c in preselected
     }
 
     for chunk in ranked:
-        key = f"{chunk.get('source')}:{chunk.get('page_start')}:{chunk.get('text', '')[:80]}"
+        key = f"{chunk.get('source')}:{chunk.get('page_start')}:{(chunk.get('text') or '')[:80]}"
         if key in pre_keys:
             continue
 
@@ -187,10 +187,10 @@ def pack_chunks_for_llm(
     # stopping at the per-source cap and starving the model of its own content.
     if used_chars < budget:
         selected_keys = {
-            f"{c.get('source')}:{c.get('page_start')}:{c.get('text', '')[:80]}" for c in selected
+            f"{c.get('source')}:{c.get('page_start')}:{(c.get('text') or '')[:80]}" for c in selected
         }
         for chunk in ranked:
-            key = f"{chunk.get('source')}:{chunk.get('page_start')}:{chunk.get('text', '')[:80]}"
+            key = f"{chunk.get('source')}:{chunk.get('page_start')}:{(chunk.get('text') or '')[:80]}"
             if key in selected_keys:
                 continue
             block = format_chunk_for_prompt(chunk)
@@ -226,7 +226,7 @@ def pack_chunks_for_llm(
         source = str(top.get("source", "unknown"))
         room = budget - len(f"[{source}]\n")
         if room > 200:
-            trimmed = {**top, "text": top["text"][: room] + "\n[… truncated to fit context window …]"}
+            trimmed = {**top, "text": (top.get("text") or "")[: room] + "\n[… truncated to fit context window …]"}
             selected = [trimmed]
             warnings.append("Context budget required trimming the top retrieved chunk.")
 

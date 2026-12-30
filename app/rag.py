@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -45,6 +46,7 @@ class RAGService:
         self._collection = self._get_or_create_collection()
         self._library_sources_cache: list[str] | None = None
         self._documents_cache: list[dict[str, Any]] | None = None
+        self._documents_lock = threading.Lock()
 
     def _get_or_create_collection(self) -> Collection:
         return self._chroma.get_or_create_collection(
@@ -102,6 +104,12 @@ class RAGService:
         """Aggregate per-source metadata for the Documents tab."""
         if self._documents_cache is not None:
             return self._documents_cache
+        with self._documents_lock:
+            if self._documents_cache is not None:
+                return self._documents_cache
+            return self._build_documents_cache()
+
+    def _build_documents_cache(self) -> list[dict[str, Any]]:
         total = self.document_count
         if total == 0:
             return []
@@ -257,6 +265,8 @@ class RAGService:
             if doc_id in seen:
                 continue
             seen.add(doc_id)
+            if not isinstance(doc, str) or not doc.strip():
+                continue
             m = meta or {}
             found.append(
                 {
@@ -557,6 +567,8 @@ class RAGService:
                 if doc_id in seen_ids:
                     continue
                 seen_ids.add(doc_id)
+                if not isinstance(doc, str) or not doc.strip():
+                    continue
                 m = meta or {}
                 found.append(
                     {
@@ -603,7 +615,7 @@ class RAGService:
                 hits = self._merge_chunks(hits, extra, limit=per)
 
             for chunk in hits:
-                key = f"{chunk.get('source')}:{chunk.get('page_start')}:{chunk.get('text', '')[:80]}"
+                key = f"{chunk.get('source')}:{chunk.get('page_start')}:{(chunk.get('text') or '')[:80]}"
                 if key in seen:
                     continue
                 seen.add(key)
@@ -701,14 +713,25 @@ class RAGService:
             return []
 
         chunks: list[dict[str, Any]] = []
-        if not results["documents"] or not results["documents"][0]:
+        documents = results.get("documents") or []
+        if not documents or not documents[0]:
             return chunks
 
-        for doc, meta, distance in zip(
-            results["documents"][0],
-            results["metadatas"][0] or [],
-            results["distances"][0] or [],
-        ):
+        docs = list(documents[0])
+        metadatas = results.get("metadatas") or []
+        distances = results.get("distances") or []
+        meta_row = list(metadatas[0]) if metadatas and metadatas[0] else []
+        dist_row = list(distances[0]) if distances and distances[0] else []
+        if len(meta_row) < len(docs):
+            meta_row.extend([None] * (len(docs) - len(meta_row)))
+        if len(dist_row) < len(docs):
+            dist_row.extend([None] * (len(docs) - len(dist_row)))
+
+        for doc, meta, distance in zip(docs, meta_row, dist_row):
+            # Chroma can return a hit whose stored text is missing. Slicing
+            # that value later raises "'NoneType' object is not subscriptable".
+            if not isinstance(doc, str) or not doc.strip():
+                continue
             m = meta or {}
             base_score = 1 - distance if distance is not None else 0.0
             chunks.append(
@@ -732,7 +755,10 @@ class RAGService:
         merged: list[dict[str, Any]] = []
         for group in groups:
             for chunk in group:
-                key = f"{chunk['source']}:{chunk.get('page_start')}:{chunk['text'][:80]}"
+                text = chunk.get("text") or ""
+                if not text:
+                    continue
+                key = f"{chunk.get('source')}:{chunk.get('page_start')}:{text[:80]}"
                 if key in seen:
                     continue
                 seen.add(key)
@@ -777,7 +803,10 @@ class RAGService:
             for chunk in hits:
                 if chunk.get("source") not in library_names:
                     continue
-                key = f"{chunk['source']}:{chunk.get('page_start')}:{chunk['text'][:80]}"
+                text = chunk.get("text") or ""
+                if not text:
+                    continue
+                key = f"{chunk.get('source')}:{chunk.get('page_start')}:{text[:80]}"
                 if key in seen:
                     continue
                 seen.add(key)
@@ -846,7 +875,7 @@ class RAGService:
                 score_boost=0.4,
             )
             for chunk in hits:
-                key = f"{chunk.get('source')}:{chunk.get('page_start')}:{chunk.get('text', '')[:80]}"
+                key = f"{chunk.get('source')}:{chunk.get('page_start')}:{(chunk.get('text') or '')[:80]}"
                 if key in seen:
                     continue
                 seen.add(key)
@@ -920,6 +949,8 @@ class RAGService:
                 if doc_id in seen:
                     continue
                 seen.add(doc_id)
+                if not isinstance(doc, str) or not doc.strip():
+                    continue
                 m = meta or {}
                 expanded.append(
                     {

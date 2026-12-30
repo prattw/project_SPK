@@ -1,0 +1,16 @@
+fastapi>=0.115.0
+uvicorn>=0.32.0
+python-dotenv>=1.0.0
+openai>=1.55.0
+chromadb==1.5.9
+# 5.1.0 has no Intel Mac wheel. 5.0.0 ships one wheel for both Mac processors.
+bcrypt==5.0.0
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+pypdf>=5.0.0
+pymupdf>=1.24.0
+cryptography>=43.0.0
+python-multipart>=0.0.9
+python-docx>=1.1.0
+openpyxl>=3.1.0
+python-pptx>=1.0.0

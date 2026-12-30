@@ -143,6 +143,9 @@ class Settings(BaseSettings):
     # models do; see LOCAL_PROTOTYPE.md).
     enable_agent_mode: bool = False
     agent_max_steps: int = 6
+    # Field copies set this so the app stays on this computer: local model
+    # only, no cloud key, and no publication-site checks.
+    offline_only: bool = False
 
     @property
     def roster_emails(self) -> frozenset[str]:
@@ -174,3 +177,26 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def enforce_offline_settings() -> None:
+    """Refuse a field copy that would call a cloud service."""
+    if not settings.offline_only:
+        return
+    import os
+
+    os.environ["ANONYMIZED_TELEMETRY"] = "FALSE"
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    base = (settings.openai_base_url or "").lower()
+    if not any(marker in base for marker in ("127.0.0.1", "localhost", "[::1]")):
+        raise RuntimeError(
+            "OFFLINE_ONLY requires the model server on this computer "
+            "(OPENAI_BASE_URL=http://127.0.0.1:11434/v1)."
+        )
+    if settings.openai_vision_api_key.strip():
+        raise RuntimeError("OFFLINE_ONLY does not use a cloud vision API key.")
+    if settings.embedding_provider.lower() != "openai":
+        raise RuntimeError("OFFLINE_ONLY uses the local embedding model.")
+
+
+enforce_offline_settings()

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -22,7 +22,15 @@ from app.auth import (
     roster_enabled,
 )
 from app.config import settings
-from app.downloads import document_link_url, guess_media_type, resolve_data_file
+from app.downloads import (
+    clear_file_index,
+    document_link_url,
+    download_url,
+    guess_media_type,
+    resolve_data_file,
+    resolve_library_document,
+    resolve_stored_document,
+)
 from app.ingest import INGESTABLE_EXTENSIONS, ingest_directory, ingest_path, pdf_needs_background, save_upload
 from app.jobs import (
     get_job,
@@ -74,6 +82,7 @@ class Citation(BaseModel):
     page_end: int | None = None
     label: str
     url: str
+    passage: str | None = None
 
 
 class QueryResponse(BaseModel):
@@ -375,23 +384,56 @@ def list_files(request: Request) -> FilesResponse:
 
 
 @app.get("/download/{filename}")
-def download_file(request: Request, filename: str) -> FileResponse:
+def download_file(request: Request, filename: str, inline: bool = False) -> FileResponse:
     require_api_key(request)
 
     safe = Path(filename).name
     if not safe or safe != filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
 
-    path = resolve_data_file(safe)
-    if not path:
+    path = resolve_stored_document(safe)
+    if not path or not path.is_file():
         raise HTTPException(status_code=404, detail="File not found.")
 
     return FileResponse(
         path,
         media_type=guess_media_type(path),
         filename=safe,
-        content_disposition_type="attachment",
+        content_disposition_type="inline" if inline else "attachment",
     )
+
+
+@app.get("/document/page")
+def document_page(
+    request: Request,
+    source: str = "",
+    page: int = 1,
+    passage: str = "",
+    hint: str = "",
+) -> Response:
+    require_api_key(request)
+    from app.page_preview import render_pdf_page
+
+    try:
+        image, page_count = render_pdf_page(source, page, passage, hint)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="That document is not on this computer.")
+    except Exception:
+        raise HTTPException(status_code=422, detail="That page could not be shown.")
+    return Response(
+        content=image,
+        media_type="image/jpeg",
+        headers={"X-Page-Count": str(page_count), "Cache-Control": "no-store"},
+    )
+
+
+@app.get("/library/resolve")
+def resolve_library_link(request: Request, q: str = "", hint: str = "") -> dict[str, str]:
+    require_api_key(request)
+    path = resolve_library_document(q, hint)
+    if not path:
+        raise HTTPException(status_code=404, detail="That document is not on this computer.")
+    return {"source": path.name, "url": download_url(path.name)}
 
 
 @app.delete("/files/{filename}")
@@ -415,6 +457,7 @@ def delete_file(request: Request, filename: str) -> dict[str, str | int]:
     path = resolve_data_file(safe)
     if path and path.is_file():
         path.unlink()
+        clear_file_index()
 
     return {"message": f"Deleted {safe}.", "chunks_removed": chunks}
 

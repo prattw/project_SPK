@@ -128,7 +128,7 @@ COMPLIANCE_FORMAT = """Format this answer like a USACE technical compliance revi
 - Label each item in bold with a status: **COMPLIANT**, **NON-COMPLIANT**, **PARTIALLY COMPLIANT**, or **NOT VERIFIED**, followed by the evidence.
 - Quote the source documents directly when the wording matters, and cite each fact inline using markdown links:
   `[Document Number, Page N](url)` — use the exact URL from the Available citations list when present.
-- Uploaded project files have no public URL: cite them as plain bracketed text — `[filename.pdf, Pages 6-7]` — never as a link or file path.
+- When a citation includes a local document URL, use that URL. Do not invent a public website link.
 - End with a "SUMMARY:" or "Recommended Approach:" section when the answer supports a decision.
 - Then add a "Confidence Assessment:" — a level (High/Medium/Low) with a percentage and 1-3 sentences explaining what would raise or lower it.
 - Close with this disclaimer:
@@ -140,7 +140,7 @@ CONVERSATIONAL_FORMAT = """Answer naturally and directly, like a knowledgeable U
 - Match the user's intent: Q&A, brainstorming, drafting, editing, policy analysis, or practical recommendations.
 - Use markdown when it helps (headings, lists, paragraphs) but do NOT force compliance-review templates or status labels unless the user explicitly asked for a compliance audit.
 - When you use facts from the provided context, cite inline: `[Document, Page N](url)` when URLs are available.
-- Uploaded project files have no public URL: cite them as plain bracketed text — `[filename.pdf, Pages 6-7]` — never as a link or file path.
+- When a citation includes a local document URL, use that URL. Do not invent a public website link.
 - For drafting, rewriting, or "improve this" requests, give concrete revised prose or bullet suggestions — grammar, clarity, missing maps/tables, structure, etc.
 - If context is insufficient, say briefly what is missing instead of repeating "NOT VERIFIED" for every point.
 - The retrieved document context may be unrelated to the question (e.g. leftover files from earlier in the session). If it is not relevant, ignore it entirely — answer directly and cite nothing rather than forcing unrelated citations.
@@ -284,7 +284,10 @@ def _create_completion(
                     prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
                     completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
                 )
-            return response.choices[0].message
+            choices = getattr(response, "choices", None) or []
+            if not choices or getattr(choices[0], "message", None) is None:
+                raise RuntimeError("The local model returned an empty answer.")
+            return choices[0].message
         except BadRequestError as exc:
             param = getattr(exc, "param", None) or ""
             message = str(exc)
@@ -295,6 +298,18 @@ def _create_completion(
                 kwargs.pop("temperature", None)
                 continue
             if "reasoning_effort" in message or param == "reasoning_effort":
+                # Dropping this flag turns qwen3 thinking back on, and a basic
+                # question can then sit for several minutes. Ask Ollama's native
+                # API to skip thinking instead.
+                native = _native_chat_without_thinking(
+                    messages,
+                    model=kwargs["model"],
+                    temperature=kwargs.get("temperature"),
+                    max_tokens=kwargs.get("max_completion_tokens") or kwargs.get("max_tokens"),
+                    base_url=resolved_base_url,
+                )
+                if native is not None:
+                    return native
                 extra_body = dict(kwargs.get("extra_body") or {})
                 extra_body.pop("reasoning_effort", None)
                 if extra_body:
@@ -304,6 +319,51 @@ def _create_completion(
                 continue
             raise
     raise RuntimeError("Could not find compatible parameters for the configured model")
+
+
+def _native_chat_without_thinking(
+    messages: list[dict[str, Any]],
+    *,
+    model: str,
+    temperature: float | None,
+    max_tokens: int | None,
+    base_url: str | None,
+):
+    """Call Ollama's native chat API with thinking turned off."""
+    if not base_url or not _is_local_endpoint(base_url):
+        return None
+    import json
+    import urllib.request
+    from types import SimpleNamespace
+
+    root = base_url.rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3]
+    payload = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "think": False,
+        "options": {},
+    }
+    if temperature is not None:
+        payload["options"]["temperature"] = temperature
+    if max_tokens:
+        payload["options"]["num_predict"] = max_tokens
+    request = urllib.request.Request(
+        f"{root}/api/chat",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            body = json.loads(response.read().decode())
+    except Exception:
+        return None
+    content = ((body.get("message") or {}).get("content") or "").strip()
+    if not content:
+        return None
+    return SimpleNamespace(content=content, tool_calls=None)
 
 
 def _chat(
@@ -434,19 +494,16 @@ def _format_citation_block(citations: list[dict] | None) -> str:
     if not citations:
         return ""
     lines = [
-        "Available citations. For library publications, cite with markdown links using these "
-        "exact URLs. For uploaded project files (marked 'uploaded file — cite as plain text'), "
-        "cite as plain bracketed text with the file name and page(s), e.g. "
-        "[Merced Chapter 5 - Data Collection and Communication Networks.pdf, Pages 6-7] — "
-        "never include a URL or file path for uploaded files:"
+        "Available citations. Cite with markdown links using these exact URLs. "
+        "A URL that starts with /download/ opens the document stored on this computer:"
     ]
     for c in citations[:24]:
         label = c.get("label") or c.get("source") or "Source"
         url = c.get("url") or ""
-        if url.startswith("/download/"):
-            lines.append(f"- [{label}] (uploaded file — cite as plain text, no link)")
-        else:
+        if url:
             lines.append(f"- [{label}]({url})")
+        else:
+            lines.append(f"- [{label}]")
     return "\n".join(lines) + "\n\n"
 
 
