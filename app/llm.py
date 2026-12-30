@@ -284,7 +284,10 @@ def _create_completion(
                     prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
                     completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
                 )
-            return response.choices[0].message
+            choices = getattr(response, "choices", None) or []
+            if not choices or getattr(choices[0], "message", None) is None:
+                raise RuntimeError("The local model returned an empty answer.")
+            return choices[0].message
         except BadRequestError as exc:
             param = getattr(exc, "param", None) or ""
             message = str(exc)
