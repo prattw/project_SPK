@@ -834,7 +834,7 @@ async function resolveLibrarySource(link) {
   const res = await apiFetch(`/library/resolve?${params.toString()}`);
   const data = await readJsonResponse(res);
   if (res.ok && data.source) return data.source;
-  return local?.source || "";
+  return "";
 }
 
 let viewerState = { source: "", page: 1, pageCount: 1, passage: "", label: "", hint: "", objectUrl: "" };
@@ -1163,12 +1163,64 @@ function renderLibraryItem(doc) {
   return `<div class="library-item"><a href="${href}" class="doc-link" data-source="${escapeHtml(doc.source || "")}"${documentLinkAttrs(doc.url || "")}>${label}</a>${secondaryHtml}<span class="lib-updated">${dateHtml}</span></div>`;
 }
 
+function bindLibraryLink(link, source) {
+  if (!link || !source) return;
+  link.href = withToken(`/download/${encodeURIComponent(source)}`);
+  link.dataset.source = source;
+  link.classList.add("doc-link");
+  link.removeAttribute("download");
+  link.removeAttribute("target");
+  link.removeAttribute("rel");
+}
+
+async function bindCatalogLinks() {
+  const links = [...document.querySelectorAll("#libraryList .library-item a")];
+  const items = links.map((link) => ({
+    q: link.textContent.trim(),
+    hint: (link.closest(".library-item")?.textContent || link.textContent || "").trim(),
+  }));
+  const res = await apiFetch("/library/bind", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items }),
+  });
+  const data = await readJsonResponse(res);
+  if (!res.ok) throw new Error(data.detail || "Could not match library documents.");
+
+  let shown = 0;
+  links.forEach((link, index) => {
+    const item = link.closest(".library-item");
+    const source = data.items?.[index]?.source || "";
+    if (!source) {
+      if (item) item.hidden = true;
+      return;
+    }
+    if (item) item.hidden = false;
+    bindLibraryLink(link, source);
+    shown += 1;
+  });
+  return { shown, total: links.length, roots: data.roots || [] };
+}
+
 async function refreshLibraryLinks() {
   const libraryListEl = document.getElementById("libraryList");
   const recentEl = document.getElementById("libraryRecent");
+  const statusEl = document.getElementById("libraryStatus");
   if (!libraryListEl || !recentEl) return;
 
   try {
+    const bound = await bindCatalogLinks();
+    if (statusEl) {
+      statusEl.hidden = false;
+      if (!bound.shown) {
+        statusEl.textContent = "No Document Library files were found on this computer.";
+      } else if (bound.shown < bound.total) {
+        statusEl.textContent = `${bound.shown.toLocaleString()} documents on this computer.`;
+      } else {
+        statusEl.textContent = `${bound.shown.toLocaleString()} documents on this computer.`;
+      }
+    }
+
     const { res, data } = await loadFiles();
     if (!res.ok || !data.documents?.length) {
       recentEl.hidden = true;
@@ -1177,33 +1229,6 @@ async function refreshLibraryLinks() {
     }
 
     libraryDocs = data.documents;
-    const bySource = new Map(data.documents.map((d) => [d.source, d]));
-    const byDocNumber = new Map(
-      data.documents.filter((d) => d.doc_number).map((d) => [d.doc_number, d])
-    );
-
-    document.querySelectorAll("#libraryList .library-item a").forEach((link) => {
-      const label = link.textContent.trim();
-      const itemText = link.closest(".library-item")?.textContent || label;
-      const doc =
-        bySource.get(label) ||
-        findLibraryDoc(label, link.getAttribute("href") || "", "", itemText) ||
-        byDocNumber.get(label);
-      if (!doc?.url && !doc?.source) return;
-      if (!doc.url && doc.source) doc.url = `/download/${encodeURIComponent(doc.source)}`;
-
-      link.href = withToken(doc.url);
-      link.dataset.source = doc.source || "";
-      link.classList.add("doc-link");
-      link.removeAttribute("download");
-      if (isLocalDownloadUrl(doc.url)) {
-        link.removeAttribute("target");
-        link.removeAttribute("rel");
-      } else {
-        link.setAttribute("target", "_blank");
-        link.setAttribute("rel", "noopener");
-      }
-    });
 
     const libraryText = libraryListEl.innerHTML;
     const extras = data.documents
@@ -1225,6 +1250,31 @@ async function refreshLibraryLinks() {
     recentEl.innerHTML =
       `<h3 class="library-recent-title">Recently indexed (searchable)</h3>` +
       `<div class="library-list library-list-recent">${extras.map(renderLibraryItem).join("")}</div>`;
+    const recentLinks = [...recentEl.querySelectorAll(".library-item a")];
+    if (recentLinks.length) {
+      const recentRes = await apiFetch("/library/bind", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: recentLinks.map((link) => ({
+            q: link.dataset.source || link.textContent.trim(),
+            hint: (link.closest(".library-item")?.textContent || "").trim(),
+          })),
+        }),
+      });
+      const recentData = await readJsonResponse(recentRes);
+      if (recentRes.ok) {
+        recentLinks.forEach((link, index) => {
+          const item = link.closest(".library-item");
+          const source = recentData.items?.[index]?.source || "";
+          if (!source) {
+            if (item) item.hidden = true;
+            return;
+          }
+          bindLibraryLink(link, source);
+        });
+      }
+    }
   } catch {
     recentEl.hidden = true;
     recentEl.innerHTML = "";

@@ -436,6 +436,33 @@ def resolve_library_link(request: Request, q: str = "", hint: str = "") -> dict[
     return {"source": path.name, "url": download_url(path.name)}
 
 
+class LibraryBindItem(BaseModel):
+    q: str = ""
+    hint: str = ""
+
+
+class LibraryBindRequest(BaseModel):
+    items: list[LibraryBindItem] = Field(default_factory=list, max_length=5000)
+
+
+@app.post("/library/bind")
+def bind_library_links(request: Request, body: LibraryBindRequest) -> dict[str, Any]:
+    """Match Document Library rows to files that are actually on this computer."""
+    require_api_key(request)
+    from app.downloads import library_roots
+
+    bound = []
+    found = 0
+    for item in body.items:
+        path = resolve_stored_document(item.q, item.hint)
+        source = path.name if path else ""
+        if source:
+            found += 1
+        bound.append({"q": item.q, "hint": item.hint, "source": source})
+    roots = [str(root) for root in library_roots() if root.is_dir()]
+    return {"items": bound, "found": found, "roots": roots}
+
+
 @app.delete("/files/{filename}")
 def delete_file(request: Request, filename: str) -> dict[str, str | int]:
     require_api_key(request)

@@ -61,6 +61,34 @@ def test_far_filename_resolves_from_the_master_library(tmp_path, monkeypatch):
     assert resolve_stored_document("FAR.pdf", "FAR, Page 1235") == target
 
 
+def test_army_regulation_catalog_row_resolves_to_the_local_file(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data_local"
+    data_dir.mkdir()
+    library = tmp_path / "Master Library"
+    library.mkdir()
+    target = library / "Arn36891-ar 25-51-000-web-3.pdf"
+    target.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr("app.downloads.settings.data_dir", str(data_dir))
+    monkeypatch.setenv("MOLI_LIBRARY", str(library))
+    from app.downloads import clear_file_index, resolve_stored_document
+
+    clear_file_index()
+    found = resolve_stored_document(
+        "AR 25-51-000",
+        "AR 25-51-000, Arn36891-ar 25-51-000-web-3, published: —",
+    )
+    assert found == target
+
+
+def test_windows_library_path_keeps_the_drive_letter(monkeypatch):
+    from app.downloads import _split_library_paths
+
+    monkeypatch.setattr("app.downloads.os.name", "nt")
+    assert _split_library_paths(r"C:\Users\CYRUS\Documents\Master Library") == [
+        r"C:\Users\CYRUS\Documents\Master Library"
+    ]
+
+
 def test_catalog_name_resolves_when_the_disk_name_uses_spaces(tmp_path, monkeypatch):
     data_dir = tmp_path / "data_local"
     data_dir.mkdir()

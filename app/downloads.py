@@ -13,16 +13,52 @@ from app.usace_dates import load_official_publications, official_fields
 
 _FILE_INDEX: dict[str, list[Path]] | None = None
 _FILE_INDEX_ROOT: str | None = None
+_STEM_INDEX: dict[str, list[Path]] | None = None
+_NUMBER_INDEX: dict[str, list[Path]] | None = None
 
 
 def clear_file_index() -> None:
-    global _FILE_INDEX, _FILE_INDEX_ROOT
+    global _FILE_INDEX, _FILE_INDEX_ROOT, _STEM_INDEX, _NUMBER_INDEX
     _FILE_INDEX = None
     _FILE_INDEX_ROOT = None
+    _STEM_INDEX = None
+    _NUMBER_INDEX = None
 
 
 def _norm(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+
+def _env_library_value() -> str:
+    raw = os.environ.get("MOLI_LIBRARY") or os.environ.get("LIBRARY_DIRS") or ""
+    if raw.strip():
+        return raw
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.is_file():
+        return ""
+    try:
+        lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("MOLI_LIBRARY=") or stripped.startswith("LIBRARY_DIRS="):
+            return stripped.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def _split_library_paths(raw: str) -> list[str]:
+    """Split library folders without breaking a Windows drive letter."""
+    parts: list[str] = []
+    for chunk in re.split(r";", raw or ""):
+        chunk = chunk.strip().strip('"')
+        if not chunk:
+            continue
+        if os.name == "nt":
+            parts.append(chunk)
+            continue
+        parts.extend(piece.strip().strip('"') for piece in chunk.split(":") if piece.strip())
+    return parts
 
 
 def library_roots() -> list[Path]:
@@ -32,23 +68,29 @@ def library_roots() -> list[Path]:
     outside DATA_DIR. Downloads have to look in both places.
     """
     roots: list[Path] = [settings.data_path]
-    raw = os.environ.get("MOLI_LIBRARY") or os.environ.get("LIBRARY_DIRS") or ""
-    for part in re.split(r"[:;]", raw):
-        part = part.strip().strip('"')
-        if part:
-            roots.append(Path(part).expanduser())
+    for part in _split_library_paths(_env_library_value()):
+        roots.append(Path(part).expanduser())
 
     roots.append(settings.data_path.parent / "DOCUMENTS for RAG")
-    roots.append(Path.home() / "Documents" / "Master Library")
-    roots.append(Path.home() / "Documents" / "Textbooks")
+    home = Path.home()
+    for documents in (
+        home / "Documents",
+        home / "OneDrive" / "Documents",
+    ):
+        roots.append(documents / "Master Library")
+        roots.append(documents / "Textbooks")
 
     users = Path("/mnt/c/Users")
     if users.is_dir():
         for user_dir in users.iterdir():
             if not user_dir.is_dir() or user_dir.name.startswith("."):
                 continue
-            roots.append(user_dir / "Documents" / "Master Library")
-            roots.append(user_dir / "Documents" / "Textbooks")
+            for documents in (
+                user_dir / "Documents",
+                user_dir / "OneDrive" / "Documents",
+            ):
+                roots.append(documents / "Master Library")
+                roots.append(documents / "Textbooks")
 
     unique: list[Path] = []
     seen: set[str] = set()
@@ -85,7 +127,41 @@ def _file_index() -> dict[str, list[Path]]:
 
     _FILE_INDEX = _index_roots(roots)
     _FILE_INDEX_ROOT = root_key
+    global _STEM_INDEX, _NUMBER_INDEX
+    _STEM_INDEX = None
+    _NUMBER_INDEX = None
     return _FILE_INDEX
+
+
+def _stem_index() -> dict[str, list[Path]]:
+    global _STEM_INDEX
+    if _STEM_INDEX is not None:
+        return _STEM_INDEX
+    index: dict[str, list[Path]] = {}
+    for paths in _file_index().values():
+        for path in paths:
+            for key in {_norm(path.name), _norm(path.stem)}:
+                if key:
+                    index.setdefault(key, []).append(path)
+    _STEM_INDEX = index
+    return index
+
+
+def _number_index() -> dict[str, list[Path]]:
+    global _NUMBER_INDEX
+    if _NUMBER_INDEX is not None:
+        return _NUMBER_INDEX
+    from app.doc_metadata import infer_doc_metadata
+
+    index: dict[str, list[Path]] = {}
+    for paths in _file_index().values():
+        for path in paths:
+            doc_number = infer_doc_metadata(path.name).get("doc_number") or ""
+            key = _norm(doc_number)
+            if key:
+                index.setdefault(key, []).append(path)
+    _NUMBER_INDEX = index
+    return index
 
 
 def download_url(source: str) -> str:
@@ -153,29 +229,29 @@ def resolve_library_document(query: str, hint: str = "") -> Path | None:
         hint_norms.add(_norm(Path(token).stem))
     hint_norms.discard("")
 
-    stem_hits = [
-        path
-        for path in files
-        if _norm(path.name) in hint_norms or _norm(path.stem) in hint_norms
-    ]
+    stem_index = _stem_index()
+    stem_hits: list[Path] = []
+    seen_hits: set[str] = set()
+    for key in hint_norms:
+        for path in stem_index.get(key, []):
+            marker = str(path)
+            if marker not in seen_hits:
+                seen_hits.add(marker)
+                stem_hits.append(path)
     if len(stem_hits) == 1:
         return stem_hits[0]
     if len(stem_hits) > 1:
         return sorted(stem_hits, key=lambda p: (len(p.parts), -p.stat().st_mtime))[0]
 
-    from app.doc_metadata import infer_doc_metadata
-
     query_stem = Path(needle).stem if Path(needle).suffix else needle
     query_norm = _norm(query_stem) or _norm(needle)
     number_hits: list[Path] = []
     if query_norm:
-        for path in files:
-            meta = infer_doc_metadata(path.name)
-            doc_number = meta.get("doc_number") or ""
-            if doc_number and _norm(doc_number) == query_norm:
-                number_hits.append(path)
-            elif query_norm and query_norm in _norm(path.stem) and len(query_norm) >= 6:
-                number_hits.append(path)
+        number_hits.extend(_number_index().get(query_norm, []))
+        if not number_hits and len(query_norm) >= 6:
+            for path in files:
+                if query_norm in _norm(path.stem):
+                    number_hits.append(path)
     if len(number_hits) == 1:
         return number_hits[0]
     if len(number_hits) > 1:

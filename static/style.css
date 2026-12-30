@@ -1082,6 +1082,8 @@ body {
   padding: 0.5rem 0;
 }
 
+.library-item[hidden] { display: none; }
+
 .library-item {
   font-size: 0.84rem;
   line-height: 1.55;
